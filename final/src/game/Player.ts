@@ -60,8 +60,11 @@ export class Player {
   private sprintAction: THREE.AnimationAction | null = null;
   private jumpAction: THREE.AnimationAction | null = null;
   private idleAction: THREE.AnimationAction | null = null;
+  private rowAction: THREE.AnimationAction | null = null;
+  private sitIdleAction: THREE.AnimationAction | null = null;
   private currentAction: THREE.AnimationAction | null = null;
-  private currentAnimState: 'idle' | 'walk' | 'sprint' | 'jump' = 'idle';
+  private currentAnimState: 'idle' | 'walk' | 'sprint' | 'jump' | 'row' | 'sit_idle' = 'idle';
+  private isInBoat = false;
 
   // Base rest rotations (captured from GLTF model)
   private baseLegL = new THREE.Euler();
@@ -72,6 +75,9 @@ export class Player {
   private baseQuatArmR = new THREE.Quaternion();
   private baseQuatForearmL = new THREE.Quaternion();
   private baseQuatForearmR = new THREE.Quaternion();
+  private baseQuatLegR = new THREE.Quaternion();
+  private baseQuatLowerLegR = new THREE.Quaternion();
+  private baseQuatSpine = new THREE.Quaternion();
   private baseSpine = new THREE.Euler();
   private baseHead = new THREE.Euler();
 
@@ -135,7 +141,12 @@ export class Player {
     if (this.armR) this.baseQuatArmR.copy(this.armR.quaternion);
     if (this.forearmL) this.baseQuatForearmL.copy(this.forearmL.quaternion);
     if (this.forearmR) this.baseQuatForearmR.copy(this.forearmR.quaternion);
-    if (this.spine) this.baseSpine.copy(this.spine.rotation);
+    if (this.legR) this.baseQuatLegR.copy(this.legR.quaternion);
+    if (this.lowerLegR) this.baseQuatLowerLegR.copy(this.lowerLegR.quaternion);
+    if (this.spine) {
+      this.baseSpine.copy(this.spine.rotation);
+      this.baseQuatSpine.copy(this.spine.quaternion);
+    }
     if (this.head) this.baseHead.copy(this.head.rotation);
 
     this.armature = this.group.getObjectByName('Armature_Keeper') || null;
@@ -196,6 +207,12 @@ export class Player {
       } else if (lowerName.includes('jump') || lowerName.includes('leap') || lowerName.includes('air')) {
         this.jumpAction = action;
         console.log(`[Player] Mapped Jump action: "${clip.name}" (${clip.duration.toFixed(2)}s)`);
+      } else if (lowerName.includes('row') || lowerName.includes('boat') || lowerName.includes('paddle')) {
+        this.rowAction = action;
+        console.log(`[Player] Mapped Row action: "${clip.name}" (${clip.duration.toFixed(2)}s)`);
+      } else if (lowerName.includes('sit')) {
+        this.sitIdleAction = action;
+        console.log(`[Player] Mapped Sit Idle action: "${clip.name}" (${clip.duration.toFixed(2)}s)`);
       } else if (lowerName.includes('idle') || lowerName.includes('rest') || lowerName.includes('breath')) {
         this.idleAction = action;
         console.log(`[Player] Mapped Idle action: "${clip.name}" (${clip.duration.toFixed(2)}s)`);
@@ -239,6 +256,44 @@ export class Player {
     this.characterController.setCharacterMass(75.0);
   }
 
+  public setInBoat(inBoat: boolean): void {
+    this.isImmobilized = inBoat;
+    this.isInBoat = inBoat;
+    if (this.collider) {
+      this.collider.setEnabled(!inBoat);
+    }
+    if (inBoat) {
+      // Immediately switch to sitting idle on the rowboat bench
+      if (this.currentAction) {
+        this.currentAction.stop();
+      }
+      const nextAction = this.sitIdleAction || this.rowAction || this.idleAction;
+      if (nextAction) {
+        nextAction.reset();
+        nextAction.setLoop(THREE.LoopRepeat, Infinity);
+        nextAction.setEffectiveTimeScale(1);
+        nextAction.setEffectiveWeight(1);
+        nextAction.play();
+        this.currentAction = nextAction;
+        this.currentAnimState = this.sitIdleAction ? 'sit_idle' : (this.rowAction ? 'row' : 'idle');
+      }
+    } else {
+      // Return to ground standing idle on dismount
+      if (this.currentAction && this.currentAction !== this.idleAction) {
+        this.currentAction.stop();
+      }
+      if (this.idleAction) {
+        this.idleAction.reset();
+        this.idleAction.setLoop(THREE.LoopRepeat, Infinity);
+        this.idleAction.setEffectiveTimeScale(1);
+        this.idleAction.setEffectiveWeight(1);
+        this.idleAction.play();
+        this.currentAction = this.idleAction;
+        this.currentAnimState = 'idle';
+      }
+    }
+  }
+
   public setWalkableObjects(objects: THREE.Object3D[]): void {
     this.walkableObjects = objects;
   }
@@ -259,7 +314,13 @@ export class Player {
     if (this.isImmobilized) {
       this.velocity.set(0, 0, 0);
       this.speed = 0;
-      this.updateProceduralLocomotion(delta, false);
+      if (this.isInBoat) {
+        this.updateBoatAnimations(delta);
+      } else if (this.mixer) {
+        this.mixer.update(delta);
+      } else {
+        this.updateProceduralLocomotion(delta, false);
+      }
       return;
     }
 
@@ -410,8 +471,52 @@ export class Player {
     }
   }
 
+  private updateBoatAnimations(delta: number): void {
+    if (!this.mixer) return;
+
+    // Check if player is rowing or steering the boat
+    const isRowing = this.input.forward || this.input.backward || this.input.left || this.input.right;
+    const targetState: 'row' | 'sit_idle' = isRowing ? 'row' : 'sit_idle';
+
+    if (this.currentAnimState !== targetState) {
+      const prevAction = this.currentAction;
+      const nextAction = targetState === 'row'
+        ? (this.rowAction || this.sitIdleAction || this.idleAction)
+        : (this.sitIdleAction || this.rowAction || this.idleAction);
+
+      if (nextAction && nextAction !== prevAction) {
+        if (prevAction) {
+          prevAction.fadeOut(0.2);
+        }
+        nextAction.reset();
+        nextAction.setLoop(THREE.LoopRepeat, Infinity);
+        nextAction.fadeIn(0.2);
+        nextAction.play();
+        this.currentAction = nextAction;
+      }
+      this.currentAnimState = targetState;
+    }
+
+    if (this.currentAnimState === 'row' && this.rowAction) {
+      // Scale rowing cadence: sprint = faster stroke, reverse = reversed stroke
+      if (this.input.backward) {
+        this.rowAction.timeScale = -0.8;
+      } else {
+        this.rowAction.timeScale = this.input.sprint ? 1.4 : 1.0;
+      }
+    }
+
+    this.mixer.update(delta);
+  }
+
   private updateModelAnimations(delta: number, isMoving: boolean): void {
     if (!this.mixer) return;
+
+    // While in boat, boat animation loop handles the mixer
+    if (this.isInBoat) {
+      this.updateBoatAnimations(delta);
+      return;
+    }
 
     let targetState: 'idle' | 'walk' | 'sprint' | 'jump' = 'idle';
     if (!this.isGrounded) {
@@ -528,29 +633,31 @@ export class Player {
       const kneeSnap = Math.sin(Math.pow(progress, 0.75) * Math.PI) * 0.65;
 
       this.tempPitchAxis.set(1, 0, 0);
+
+      // Absolute override from REST pose quaternion — prevents compounding with locomotion animation
       this.tempDeltaQuat.setFromAxisAngle(this.tempPitchAxis, -hipKickAngle);
-      this.legR.quaternion.multiply(this.tempDeltaQuat);
+      this.legR.quaternion.copy(this.baseQuatLegR).multiply(this.tempDeltaQuat);
 
       if (this.lowerLegR) {
-        this.tempDeltaQuat.setFromAxisAngle(this.tempPitchAxis, kneeSnap);
-        this.lowerLegR.quaternion.multiply(this.tempDeltaQuat);
+        const kneeDelta = new THREE.Quaternion().setFromAxisAngle(this.tempPitchAxis, kneeSnap);
+        this.lowerLegR.quaternion.copy(this.baseQuatLowerLegR).multiply(kneeDelta);
       }
 
       if (this.spine) {
-        // Athletic torso counter-lean for balance
-        this.tempDeltaQuat.setFromAxisAngle(this.tempPitchAxis, strikeCurve * 0.22);
-        this.spine.quaternion.multiply(this.tempDeltaQuat);
+        // Athletic torso counter-lean for balance — absolute from rest spine
+        const spineDelta = new THREE.Quaternion().setFromAxisAngle(this.tempPitchAxis, strikeCurve * 0.22);
+        this.spine.quaternion.copy(this.baseQuatSpine).multiply(spineDelta);
       }
 
       if (this.armR) {
         // Right arm swings back for balance
-        this.tempDeltaQuat.setFromAxisAngle(this.tempPitchAxis, strikeCurve * 0.45);
-        this.armR.quaternion.multiply(this.tempDeltaQuat);
+        const armRDelta = new THREE.Quaternion().setFromAxisAngle(this.tempPitchAxis, strikeCurve * 0.45);
+        this.armR.quaternion.copy(this.baseQuatArmR).multiply(armRDelta);
       }
       if (this.armL) {
         // Left arm extends forward
-        this.tempDeltaQuat.setFromAxisAngle(this.tempPitchAxis, -strikeCurve * 0.35);
-        this.armL.quaternion.multiply(this.tempDeltaQuat);
+        const armLDelta = new THREE.Quaternion().setFromAxisAngle(this.tempPitchAxis, -strikeCurve * 0.35);
+        this.armL.quaternion.copy(this.baseQuatArmL).multiply(armLDelta);
       }
     }
   }

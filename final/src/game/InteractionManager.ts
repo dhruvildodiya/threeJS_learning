@@ -4,6 +4,7 @@ import type { InputManager } from './InputManager';
 import type { SoundEffects } from './SoundEffects';
 import type { Collectibles } from './Collectibles';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import type { BoatController } from './BoatController';
 import type RAPIER from '@dimforge/rapier3d-compat';
 
 export interface InteractionPrompt {
@@ -16,6 +17,7 @@ export class InteractionManager {
   private input: InputManager;
   private sfx: SoundEffects;
   private collectibles: Collectibles;
+  private scene: THREE.Scene;
 
   // Door interaction
   private doorMixer: THREE.AnimationMixer | null = null;
@@ -55,12 +57,14 @@ export class InteractionManager {
     scene: THREE.Scene,
     model: THREE.Group,
     animations: THREE.AnimationClip[],
-    physics?: PhysicsWorld
+    physics?: PhysicsWorld,
+    public readonly boatController?: BoatController
   ) {
     this.player = player;
     this.input = input;
     this.sfx = sfx;
     this.collectibles = collectibles;
+    this.scene = scene;
 
     // 1. Setup Door Animation & Rapier Collider
     const doorObj = model.getObjectByName('Hut_Door');
@@ -118,15 +122,19 @@ export class InteractionManager {
     this.rowboatObj = boat;
 
     if (this.rowboatObj) {
-      this.rowboatObj.getWorldPosition(this.rowboatPos);
-      this.initialBoatY = this.rowboatObj.position.y;
-      this.initialBoatRotZ = this.rowboatObj.rotation.z;
+      if (this.boatController) {
+        this.boatController.setBoatMesh(this.rowboatObj);
+      } else {
+        this.rowboatObj.getWorldPosition(this.rowboatPos);
+        this.initialBoatY = this.rowboatObj.position.y;
+        this.initialBoatRotZ = this.rowboatObj.rotation.z;
 
-      // Ensure child primitive meshes (hull & frame) are flush at local origin
-      this.rowboatObj.children.forEach((child) => {
-        child.position.set(0, 0, 0);
-        child.rotation.set(0, 0, 0);
-      });
+        // Ensure child primitive meshes (hull & frame) are flush at local origin
+        this.rowboatObj.children.forEach((child) => {
+          child.position.set(0, 0, 0);
+          child.rotation.set(0, 0, 0);
+        });
+      }
     }
   }
 
@@ -224,8 +232,8 @@ export class InteractionManager {
       this.beaconGroup.rotation.y = this.beaconAngle;
     }
 
-    // Rowboat bobbing (bobs the whole boat group together)
-    if (this.rowboatObj) {
+    // Rowboat bobbing (fallback when no dedicated boat controller is attached)
+    if (this.rowboatObj && !this.boatController) {
       const bob = Math.sin(performance.now() * 0.002) * 0.04;
       this.rowboatObj.position.y = this.initialBoatY + bob;
       this.rowboatObj.rotation.z = this.initialBoatRotZ + Math.sin(performance.now() * 0.0015) * 0.02;
@@ -279,12 +287,20 @@ export class InteractionManager {
 
     // 4. Rowboat Interaction
     if (!this.currentPrompt) {
-      const distToBoat = playerPos.distanceTo(this.rowboatPos);
-      if (distToBoat < 3.8) {
-        this.currentPrompt = this.isBoating ? 'Press [E] to Dock Boat' : 'Press [E] to Board Boat';
+      if (this.boatController && this.boatController.isSailing) {
+        this.currentPrompt = '⛵ [W] Row • [S] Reverse • [A/D] Steer • [E] Dismount / Dock';
         pendingAction = () => {
           this.toggleBoat();
         };
+      } else {
+        const boatPos = this.boatController ? this.boatController.position : this.rowboatPos;
+        const distToBoat = playerPos.distanceTo(boatPos);
+        if (distToBoat < 4.5) {
+          this.currentPrompt = 'Press [E] to Sail Boat';
+          pendingAction = () => {
+            this.toggleBoat();
+          };
+        }
       }
     }
 
@@ -332,15 +348,26 @@ export class InteractionManager {
   }
 
   public toggleBoat(): void {
+    if (this.boatController) {
+      if (this.boatController.isSailing) {
+        this.boatController.dismount(this.scene);
+        this.isBoating = false;
+      } else {
+        this.boatController.mount(this.player);
+        this.isBoating = true;
+        this.questBoatRidden = true;
+      }
+      return;
+    }
+
+    // Fallback if no BoatController instance
     this.isBoating = !this.isBoating;
     this.questBoatRidden = true;
 
     if (this.isBoating) {
-      // Place player on rowboat and immobilize normal walking
       this.player.isImmobilized = true;
       this.player.teleport(new THREE.Vector3(33.2, 0.8, 5.0));
     } else {
-      // Return player to dock gangway and restore movement
       this.player.isImmobilized = false;
       this.player.teleport(new THREE.Vector3(29.0, 1.2, 5.0));
     }

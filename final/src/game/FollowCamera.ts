@@ -7,6 +7,8 @@ export class FollowCamera {
   public yaw = -2.4;
   public pitch = 0.28;
   public distance = 5.2;
+  public baseDistance = 5.2;
+  public targetHeightOffset = 1.6;
 
   private minDistance = 2.0;
   private maxDistance = 16.0;
@@ -64,13 +66,18 @@ export class FollowCamera {
     this.pitch = THREE.MathUtils.clamp(this.pitch, this.minPitch, this.maxPitch);
 
     // Zoom
-    this.distance += this.input.zoomDelta;
+    if (Math.abs(this.input.zoomDelta) > 0.001) {
+      this.distance += this.input.zoomDelta;
+      this.baseDistance = this.distance;
+    } else {
+      this.distance = THREE.MathUtils.lerp(this.distance, this.baseDistance, 3.0 * delta);
+    }
     this.distance = THREE.MathUtils.clamp(this.distance, this.minDistance, this.maxDistance);
 
     this.input.resetDeltas();
 
-    // 2. Compute camera target (player head height ~1.6m above ground)
-    const targetOffset = new THREE.Vector3(0, 1.6, 0);
+    // 2. Compute camera target
+    const targetOffset = new THREE.Vector3(0, this.targetHeightOffset, 0);
     const targetPos = playerPos.clone().add(targetOffset);
     this.currentTarget.lerp(targetPos, 14.0 * delta);
 

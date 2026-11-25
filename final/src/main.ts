@@ -10,6 +10,7 @@ import { InteractionManager } from './game/InteractionManager';
 import { GameHUD } from './game/GameHUD';
 import { PhysicsWorld } from './physics/PhysicsWorld';
 import { DynamicPropsManager } from './game/DynamicProps';
+import { BoatController } from './game/BoatController';
 
 // Initialize Rapier 3D Physics
 const physics = new PhysicsWorld();
@@ -92,6 +93,7 @@ const input = new InputManager(canvas);
 const sfx = new SoundEffects();
 
 let player: Player | null = null;
+let boatController: BoatController | null = null;
 let followCamera: FollowCamera | null = null;
 let collectibles: Collectibles | null = null;
 let interaction: InteractionManager | null = null;
@@ -304,7 +306,6 @@ loader.load('./models/island.glb', (gltf) => {
         name.includes('Shrine') ||
         name.includes('PRP_') ||
         name.includes('INT_') ||
-        name.includes('Rowboat') ||
         name.includes('Forest_Log') ||
         name.includes('Forest_Rock') ||
         name.includes('Forest_Dead_log')
@@ -368,11 +369,14 @@ loader.load('./models/island.glb', (gltf) => {
     player.setupPhysics(physics);
     player.setWalkableObjects(walkableMeshes);
 
+    boatController = new BoatController(scene, sfx);
+    boatController.setWalkableObjects(walkableMeshes);
+
     followCamera = new FollowCamera(camera, input);
     followCamera.setOccluders(cameraOccluders);
     followCamera.snapToTarget(player.group.position);
     collectibles = new Collectibles(scene, sfx);
-    interaction = new InteractionManager(player, input, sfx, collectibles, scene, model, gltf.animations, physics);
+    interaction = new InteractionManager(player, input, sfx, collectibles, scene, model, gltf.animations, physics, boatController);
     hud = new GameHUD(interaction, collectibles, sfx);
 
     // Initialize & batch the forest foliage into InstancedMesh for buttery 60 FPS performance
@@ -412,7 +416,27 @@ function animate() {
     tree.rotation.x = Math.cos(elapsed * 1.1 + i * 0.9) * 0.008;
   }
 
-  if (player && followCamera) {
+  if (boatController && boatController.isSailing && followCamera) {
+    followCamera.baseDistance = 7.5;
+    followCamera.targetHeightOffset = 1.2;
+    boatController.update(delta, input, elapsed);
+    followCamera.update(boatController.position, delta);
+
+    if (player) {
+      player.update(delta, followCamera.yaw);
+    }
+
+    // Keep sunlight shadow map centered dynamically around boat
+    const bPos = boatController.position;
+    sunLight.target.position.set(bPos.x, bPos.y, bPos.z);
+    sunLight.position.set(bPos.x + 35, bPos.y + 55, bPos.z + 28);
+    sunLight.target.updateMatrixWorld();
+  } else if (player && followCamera) {
+    followCamera.baseDistance = 5.2;
+    followCamera.targetHeightOffset = 1.6;
+    if (boatController) {
+      boatController.update(delta, input, elapsed);
+    }
     player.update(delta, followCamera.yaw);
     followCamera.update(player.group.position, delta);
 
