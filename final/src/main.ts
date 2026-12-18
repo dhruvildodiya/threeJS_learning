@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import { InputManager } from './game/InputManager';
 import { SoundEffects } from './game/SoundEffects';
 import { Player } from './game/Player';
@@ -11,6 +14,11 @@ import { GameHUD } from './game/GameHUD';
 import { PhysicsWorld } from './physics/PhysicsWorld';
 import { DynamicPropsManager } from './game/DynamicProps';
 import { BoatController } from './game/BoatController';
+
+// Enable BVH-accelerated raycasting globally for fast terrain/camera/boat collision queries
+THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
+THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
+THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
 // Initialize Rapier 3D Physics
 const physics = new PhysicsWorld();
@@ -61,18 +69,28 @@ scene.add(hemiLight);
 const sunLight = new THREE.DirectionalLight(0xfff8e7, 2.5);
 sunLight.position.set(45, 65, 35);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.set(2048, 2048);
-sunLight.shadow.camera.near = 10;
-sunLight.shadow.camera.far = 180;
-const d = 45;
-sunLight.shadow.camera.left = -d;
-sunLight.shadow.camera.right = d;
-sunLight.shadow.camera.top = d;
-sunLight.shadow.camera.bottom = -d;
-sunLight.shadow.bias = -0.0003;
-sunLight.shadow.normalBias = 0.03;
+sunLight.shadow.mapSize.set(4096, 4096);
+sunLight.shadow.camera.near = 5;
+sunLight.shadow.camera.far = 220;
+const shadowExtent = 85;
+sunLight.shadow.camera.left = -shadowExtent;
+sunLight.shadow.camera.right = shadowExtent;
+sunLight.shadow.camera.top = shadowExtent;
+sunLight.shadow.camera.bottom = -shadowExtent;
+sunLight.shadow.bias = -0.0001;
+sunLight.shadow.normalBias = 0.08;
 scene.add(sunLight);
 scene.add(sunLight.target);
+
+const shadowTexelSize = (shadowExtent * 2) / 4096;
+function updateSunShadowCenter(focus: THREE.Vector3): void {
+  const sx = Math.round(focus.x / shadowTexelSize) * shadowTexelSize;
+  const sy = Math.round(focus.y / shadowTexelSize) * shadowTexelSize;
+  const sz = Math.round(focus.z / shadowTexelSize) * shadowTexelSize;
+  sunLight.target.position.set(sx, sy, sz);
+  sunLight.position.set(sx + 45, sy + 68, sz + 35);
+  sunLight.target.updateMatrixWorld();
+}
 
 // 5. Ocean Water Disk
 const oceanGeom = new THREE.CircleGeometry(250, 64);
@@ -122,13 +140,39 @@ const loadingManager = new THREE.LoadingManager(
   }
 );
 
+const dracoLoader = new DRACOLoader(loadingManager);
+dracoLoader.setDecoderPath('./libs/draco/gltf/');
+dracoLoader.preload();
+
+const ktx2Loader = new KTX2Loader(loadingManager);
+ktx2Loader.setTranscoderPath('./libs/basis/');
+ktx2Loader.detectSupport(renderer);
+
 const loader = new GLTFLoader(loadingManager);
+loader.setDRACOLoader(dracoLoader);
+loader.setKTX2Loader(ktx2Loader);
 
 loader.load('./models/island.glb', (gltf) => {
   const model = gltf.scene;
 
   // Walkable collision candidates
   const walkableMeshes: THREE.Object3D[] = [];
+  // Shared stylized material cache so foliage/rock instances don't clone hundreds of duplicate shaders
+  const sharedMaterials = new Map<string, THREE.MeshStandardMaterial>();
+  const getSharedMaterial = (
+    key: string,
+    origMat: THREE.MeshStandardMaterial,
+    configure: (mat: THREE.MeshStandardMaterial) => void
+  ): THREE.MeshStandardMaterial => {
+    let cached = sharedMaterials.get(key);
+    if (!cached) {
+      cached = origMat.clone();
+      configure(cached);
+      cached.needsUpdate = true;
+      sharedMaterials.set(key, cached);
+    }
+    return cached;
+  };
 
   model.traverse((child) => {
     // Hide collision hulls
@@ -183,59 +227,64 @@ loader.load('./models/island.glb', (gltf) => {
         const origMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
 
         if (name.includes('Plant_Bush')) {
-          const bushMat = origMat.clone();
-          bushMat.metalness = 0.0;
-          bushMat.flatShading = false; // Smooth organic foliage shading (eliminates faceted rock edges & glare)
-          if (name.includes('Plant_Bush_1') || name.includes('_1') || origMat.name === 'OW_Flower') {
-            bushMat.color.setHex(0xff3d75); // Vibrant hibiscus coral blossoms
-            bushMat.roughness = 0.8;
-          } else {
-            bushMat.color.setHex(0x389b3a); // Lush tropical foliage green
-            bushMat.roughness = 0.85; // Natural matte leaf surface
-          }
-          bushMat.needsUpdate = true;
-          mesh.material = bushMat;
+          const isFlower = name.includes('Plant_Bush_1') || name.includes('_1') || origMat.name === 'OW_Flower';
+          mesh.material = getSharedMaterial(isFlower ? 'bush_flower' : 'bush_leaf', origMat, (mat) => {
+            mat.metalness = 0.0;
+            mat.flatShading = false;
+            if (isFlower) {
+              mat.color.setHex(0xff3d75);
+              mat.roughness = 0.8;
+            } else {
+              mat.color.setHex(0x389b3a);
+              mat.roughness = 0.85;
+            }
+          });
         } else if (name.includes('Plant_Fern')) {
-          const fernMat = origMat.clone();
-          fernMat.color.setHex(0x43a047); // Lush tropical fern green
-          fernMat.roughness = 0.85;
-          fernMat.metalness = 0.0;
-          fernMat.flatShading = false;
-          fernMat.needsUpdate = true;
-          mesh.material = fernMat;
+          mesh.material = getSharedMaterial('fern', origMat, (mat) => {
+            mat.color.setHex(0x43a047);
+            mat.roughness = 0.85;
+            mat.metalness = 0.0;
+            mat.flatShading = false;
+          });
         } else if (name.includes('Plant_GrassTuft')) {
-          const grassMat = origMat.clone();
-          grassMat.color.setHex(0x4caf50); // Warm golden meadow grass
-          grassMat.roughness = 0.85;
-          grassMat.metalness = 0.0;
-          grassMat.flatShading = false;
-          grassMat.needsUpdate = true;
-          mesh.material = grassMat;
+          mesh.material = getSharedMaterial('grass', origMat, (mat) => {
+            mat.color.setHex(0x4caf50);
+            mat.roughness = 0.85;
+            mat.metalness = 0.0;
+            mat.flatShading = false;
+          });
         } else if (name.includes('Palm')) {
           palmTrees.push(mesh);
-          const palmMat = origMat.clone();
-          palmMat.metalness = 0.0;
-          palmMat.flatShading = false;
-          if (origMat.name === 'OW_Bark' || name.endsWith('Palm_A') || name.endsWith('Palm_B')) {
-            palmMat.color.setHex(0x9a6b43); // Warm fibrous coconut palm bark (visible golden-brown wood)
-            palmMat.roughness = 0.82;
-          } else if (origMat.name === 'OW_Leaf' || name.includes('_1')) {
-            palmMat.color.setHex(0x389b3f); // Sunny emerald tropical palm fronds
-            palmMat.roughness = 0.80;
-          } else if (origMat.name === 'OW_Coconut' || name.includes('_2')) {
-            palmMat.color.setHex(0x5d3a1e); // Coconut husk brown
-            palmMat.roughness = 0.85;
-          }
-          palmMat.needsUpdate = true;
-          mesh.material = palmMat;
+          const palmKey =
+            origMat.name === 'OW_Bark' || name.endsWith('Palm_A') || name.endsWith('Palm_B')
+              ? 'palm_bark'
+              : origMat.name === 'OW_Leaf' || name.includes('_1')
+                ? 'palm_leaf'
+                : origMat.name === 'OW_Coconut' || name.includes('_2')
+                  ? 'palm_coconut'
+                  : `palm_${origMat.name}`;
+          mesh.material = getSharedMaterial(palmKey, origMat, (mat) => {
+            mat.metalness = 0.0;
+            mat.flatShading = false;
+            if (palmKey === 'palm_bark') {
+              mat.color.setHex(0x9a6b43);
+              mat.roughness = 0.82;
+            } else if (palmKey === 'palm_leaf') {
+              mat.color.setHex(0x389b3f);
+              mat.roughness = 0.80;
+            } else if (palmKey === 'palm_coconut') {
+              mat.color.setHex(0x5d3a1e);
+              mat.roughness = 0.85;
+            }
+          });
         } else if (name.includes('Rock') || origMat.name === 'OW_Rock') {
-          const rockMat = origMat.clone();
-          rockMat.color.setHex(0x6e7872); // Natural weathered stone grey
-          rockMat.roughness = 0.96; // Completely matte: zero polygon facet shine
-          rockMat.metalness = 0.0;
-          rockMat.flatShading = false; // Smooth interpolated boulder shading
-          rockMat.needsUpdate = true;
-          mesh.material = rockMat;
+          mesh.material = getSharedMaterial('rock', origMat, (mat) => {
+            mat.color.setHex(0x6e7872);
+            mat.vertexColors = false;
+            mat.roughness = 0.96;
+            mat.metalness = 0.0;
+            mat.flatShading = false;
+          });
         } else {
           origMat.flatShading = false;
           origMat.needsUpdate = true;
@@ -346,13 +395,38 @@ loader.load('./models/island.glb', (gltf) => {
         name.includes('Flower') ||
         name.includes('Leaf') ||
         name.includes('Leaves') ||
-        name.includes('Palm_')
+        name.includes('Palm_') ||
+        name.includes('Rowboat') ||
+        name.includes('Oar')
       ) {
         return;
       }
       cameraOccluders.push(mesh);
     }
   });
+
+  // Build solid obstacle meshes for rowboat collision (islands, sea cliffs, boulders, bridge, docks)
+  const boatObstacles: THREE.Object3D[] = [...cameraOccluders];
+  model.traverse((child) => {
+    if ((child as THREE.Mesh).isMesh && child.name.includes('COLLISION_Cliff')) {
+      boatObstacles.push(child);
+    }
+  });
+
+  // Precompute BVH spatial trees once for static raycast targets (100x faster terrain/camera/boat raycasts)
+  const bvhGeometries = new Set<THREE.BufferGeometry>();
+  const registerBVH = (obj: THREE.Object3D) => {
+    if ((obj as THREE.Mesh).isMesh && !(obj as THREE.SkinnedMesh).isSkinnedMesh) {
+      const geom = (obj as THREE.Mesh).geometry;
+      if (geom && !bvhGeometries.has(geom) && geom.attributes.position) {
+        geom.computeBoundsTree();
+        bvhGeometries.add(geom);
+      }
+    }
+  };
+  walkableMeshes.forEach(registerBVH);
+  cameraOccluders.forEach(registerBVH);
+  boatObstacles.forEach(registerBVH);
 
   // Spawn dynamic physics props (crates, barrels, beach ball) that physically react, tumble & bounce
   const dynamicProps = new DynamicPropsManager(scene, physics);
@@ -369,8 +443,9 @@ loader.load('./models/island.glb', (gltf) => {
     player.setupPhysics(physics);
     player.setWalkableObjects(walkableMeshes);
 
-    boatController = new BoatController(scene, sfx);
+    boatController = new BoatController(scene, sfx, gltf.animations);
     boatController.setWalkableObjects(walkableMeshes);
+    boatController.setObstacleObjects(boatObstacles);
 
     followCamera = new FollowCamera(camera, input);
     followCamera.setOccluders(cameraOccluders);
@@ -426,11 +501,8 @@ function animate() {
       player.update(delta, followCamera.yaw);
     }
 
-    // Keep sunlight shadow map centered dynamically around boat
-    const bPos = boatController.position;
-    sunLight.target.position.set(bPos.x, bPos.y, bPos.z);
-    sunLight.position.set(bPos.x + 35, bPos.y + 55, bPos.z + 28);
-    sunLight.target.updateMatrixWorld();
+    // Keep sunlight shadow map centered dynamically around boat (texel-snapped)
+    updateSunShadowCenter(boatController.position);
   } else if (player && followCamera) {
     followCamera.baseDistance = 5.2;
     followCamera.targetHeightOffset = 1.6;
@@ -440,11 +512,8 @@ function animate() {
     player.update(delta, followCamera.yaw);
     followCamera.update(player.group.position, delta);
 
-    // Keep sunlight shadow map centered dynamically around player
-    const pPos = player.group.position;
-    sunLight.target.position.set(pPos.x, pPos.y, pPos.z);
-    sunLight.position.set(pPos.x + 35, pPos.y + 55, pPos.z + 28);
-    sunLight.target.updateMatrixWorld();
+    // Keep sunlight shadow map centered dynamically around player (texel-snapped)
+    updateSunShadowCenter(player.group.position);
   }
 
   if (collectibles) {

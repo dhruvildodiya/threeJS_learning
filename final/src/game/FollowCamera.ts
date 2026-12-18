@@ -29,6 +29,7 @@ export class FollowCamera {
   ) {
     this.camera = camera;
     this.currentPosition.copy(this.camera.position);
+    (this.raycaster as THREE.Raycaster & { firstHitOnly?: boolean }).firstHitOnly = true;
   }
 
   public setOccluders(objects: THREE.Object3D[]): void {

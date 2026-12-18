@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import type { Scene } from '../core/Scene';
 
 export interface IslandModelCallbacks {
@@ -25,7 +27,8 @@ export class IslandModel {
 
   constructor(
     private readonly scene: Scene,
-    private readonly callbacks?: IslandModelCallbacks
+    private readonly callbacks?: IslandModelCallbacks,
+    private readonly renderer?: THREE.WebGLRenderer
   ) {
     this.load();
   }
@@ -45,7 +48,18 @@ export class IslandModel {
       }
     );
 
+    const dracoLoader = new DRACOLoader(manager);
+    dracoLoader.setDecoderPath('./libs/draco/gltf/');
+
+    const ktx2Loader = new KTX2Loader(manager);
+    ktx2Loader.setTranscoderPath('./libs/basis/');
+    if (this.renderer) {
+      ktx2Loader.detectSupport(this.renderer);
+    }
+
     const loader = new GLTFLoader(manager);
+    loader.setDRACOLoader(dracoLoader);
+    loader.setKTX2Loader(ktx2Loader);
 
     loader.load(
       './models/island.glb',

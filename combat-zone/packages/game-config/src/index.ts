@@ -1,0 +1,60 @@
+export interface GameConfig {
+  readonly maxPlayersPerRoom: number;
+  readonly matchDurationSeconds: number;
+  readonly startingHealth: number;
+  readonly respawnDelaySeconds: number;
+}
+
+export const GAME_CONFIG: GameConfig = {
+  maxPlayersPerRoom: 4,
+  matchDurationSeconds: 300,
+  startingHealth: 100,
+  respawnDelaySeconds: 3,
+} as const;
+
+export interface MovementConfig {
+  readonly walkSpeed: number;
+  readonly sprintSpeed: number;
+  readonly crouchSpeed: number;
+  readonly jumpImpulse: number;
+  readonly gravityY: number;
+  readonly capsuleRadius: number;
+  readonly standHalfHeight: number;
+  readonly crouchHalfHeight: number;
+}
+
+export const MOVEMENT_CONFIG: MovementConfig = {
+  walkSpeed: 5.0,
+  sprintSpeed: 7.0,
+  crouchSpeed: 2.5,
+  jumpImpulse: 5.5,
+  gravityY: -16.0,
+  capsuleRadius: 0.35,
+  standHalfHeight: 0.55,
+  crouchHalfHeight: 0.28,
+} as const;
+
+export interface ArenaSpawnConfig {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly pitch: number;
+}
+
+export const ARENA_SPAWN_POINTS: readonly ArenaSpawnConfig[] = [
+  { id: "SPAWN_A_Cyan_NE", x: 25, y: 0.12, z: -25, yaw: -Math.PI * 0.75, pitch: 0 },
+  { id: "SPAWN_B_Blue_NW", x: -25, y: 0.12, z: -25, yaw: -Math.PI * 0.25, pitch: 0 },
+  { id: "SPAWN_C_Orange_SW", x: -25, y: 0.12, z: 25, yaw: Math.PI * 0.25, pitch: 0 },
+  { id: "SPAWN_D_White_SE", x: 25, y: 0.12, z: 25, yaw: Math.PI * 0.75, pitch: 0 },
+] as const;
+
+export {
+  WEAPONS,
+  WEAPON_LIST,
+  type WeaponDefinition,
+  type WeaponFireMode,
+  type WeaponId,
+  type WeaponRangeCategory,
+} from "./weapons.js";

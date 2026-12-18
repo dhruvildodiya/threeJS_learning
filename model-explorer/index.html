@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Model Explorer</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="viewport"></canvas>
+
+      <div class="hud">
+        <label class="upload-btn" for="model-input">
+          <span>Upload .GLB / .GLTF</span>
+          <input
+            id="model-input"
+            type="file"
+            multiple
+            accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp,.ktx2"
+            hidden
+          />
+        </label>
+        <div id="model-status" class="status-pill">Drop a .glb, a .gltf + .bin/textures, or a model folder</div>
+      </div>
+
+      <div class="viewport-toolbar" role="toolbar" aria-label="Viewport appearance">
+        <div class="theme-dots" role="group" aria-label="Background theme">
+          <button
+            type="button"
+            class="theme-dot active"
+            data-theme="midnight"
+            title="Midnight Studio"
+            aria-label="Midnight Studio"
+          ></button>
+          <button
+            type="button"
+            class="theme-dot"
+            data-theme="charcoal"
+            title="Charcoal Neutral"
+            aria-label="Charcoal Neutral"
+          ></button>
+          <button
+            type="button"
+            class="theme-dot"
+            data-theme="light"
+            title="Light Studio"
+            aria-label="Light Studio"
+          ></button>
+        </div>
+        <div class="toolbar-divider"></div>
+        <button type="button" id="grid-toggle" class="toolbar-btn" title="Toggle floor grid">
+          Grid
+        </button>
+      </div>
+
+      <div id="info-card" class="info-card hidden" role="dialog" aria-label="Geometry info">
+        <div class="info-card-header">
+          <div class="info-title-wrap">
+            <span id="info-color-dot" class="color-dot hidden"></span>
+            <h2 id="info-name" class="info-name">Geometry</h2>
+          </div>
+          <button type="button" id="info-close" class="icon-btn" aria-label="Close info card">×</button>
+        </div>
+
+        <div class="info-grid">
+          <div class="info-row">
+            <span class="info-label">Triangles</span>
+            <span id="info-triangles" class="info-val">0</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Vertices</span>
+            <span id="info-vertices" class="info-val">0</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Size (W × H × D)</span>
+            <span id="info-dimensions" class="info-val">0 × 0 × 0</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Material</span>
+            <span id="info-materials" class="info-val">-</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="scatter-panel" id="scatter-panel">
+        <div class="scatter-header">
+          <span class="scatter-title">Scatter</span>
+          <span id="scatter-value" class="scatter-value">0%</span>
+        </div>
+
+        <input
+          id="scatter-slider"
+          class="scatter-slider"
+          type="range"
+          min="0"
+          max="1"
+          step="0.005"
+          value="0"
+        />
+
+        <div class="scatter-controls">
+          <div class="segmented" role="group" aria-label="Scatter target">
+            <button type="button" class="seg-btn" data-granularity="geometry">Geometry</button>
+            <button type="button" class="seg-btn active" data-granularity="meshes">Meshes</button>
+            <button type="button" class="seg-btn" data-granularity="groups">Groups</button>
+          </div>
+
+          <div class="segmented" role="group" aria-label="Scatter axis">
+            <button type="button" class="seg-btn active" data-axis="radial">Radial</button>
+            <button type="button" class="seg-btn" data-axis="vertical">Vertical</button>
+            <button type="button" class="seg-btn" data-axis="horizontal">Horizontal</button>
+          </div>
+
+          <button type="button" id="scatter-reset" class="reset-btn">Reset</button>
+        </div>
+      </div>
+
+      <div id="drop-overlay" class="drop-overlay hidden">
+        <div class="drop-box">Drop .GLB or .GLTF model to load</div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

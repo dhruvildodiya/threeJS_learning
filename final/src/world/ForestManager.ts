@@ -1,112 +1,185 @@
 import * as THREE from 'three';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 
+interface AnimatedTreeInstance {
+  instancedMesh: THREE.InstancedMesh;
+  index: number;
+  baseMatrix: THREE.Matrix4;
+  phase: number;
+  speed: number;
+}
+
 export class ForestManager {
   public treeMeshes: THREE.Object3D[] = [];
-  private animatedTrees: { object: THREE.Object3D; baseRotZ: number; baseRotX: number; phase: number; speed: number }[] = [];
+  private animatedTreeInstances: AnimatedTreeInstance[] = [];
+  private readonly tempRotEuler = new THREE.Euler();
+  private readonly tempRotMatrix = new THREE.Matrix4();
+  private readonly tempFinalMatrix = new THREE.Matrix4();
 
   constructor() {}
 
   /**
    * High-Performance Optimizer & Batcher:
-   * 1. Batches 170+ identical undergrowth meshes (ferns, grasses, bushes) into high-performance InstancedMesh nodes (reducing ~174 draw calls to 3).
-   * 2. Replaces heavy 350,000-triangle tree canopy trimeshes with lightweight Rapier cylinder colliders for tree trunks.
+   * 1. Batches identical undergrowth meshes (ferns, grasses, bushes — including main island plants)
+   *    and all 50+ forest tree primitives into GPU InstancedMesh nodes (cutting ~350+ draw calls down to ~15).
+   * 2. Deduplicates multi-primitive tree trunk Rapier cylinder colliders (1 per tree instead of 2).
    * 3. Disables shadow-casting on micro-foliage to eliminate shadow-pass fillrate bottlenecks.
-   * 4. Adds organic wind sway to mature tree canopies.
+   * 4. Updates per-instance tree canopy wind sway in minimal matrix operations.
    */
   public optimizeAndBatchForest(model: THREE.Object3D, scene: THREE.Scene, physics: PhysicsWorld): void {
-    const groups: { [key: string]: THREE.Mesh[] } = {
-      fern: [],
-      grass: [],
-      bush: [],
-    };
+    const foliageGroups = new Map<string, { geom: THREE.BufferGeometry; mat: THREE.Material; meshes: THREE.Mesh[] }>();
+    const treeGroups = new Map<
+      string,
+      {
+        geom: THREE.BufferGeometry;
+        mat: THREE.Material;
+        entries: { mesh: THREE.Mesh; treeId: string }[];
+      }
+    >();
+    const registeredTreeColliders = new Set<string>();
+    const treePhaseMap = new Map<string, { phase: number; speed: number }>();
+    let treeCounter = 0;
 
-    const treesToAnimate: THREE.Object3D[] = [];
-
-    // Ensure model world transforms are up-to-date before extracting matrices
     model.updateMatrixWorld(true);
 
+    const addToBatch = (
+      map: Map<string, { geom: THREE.BufferGeometry; mat: THREE.Material; meshes: THREE.Mesh[] }>,
+      mesh: THREE.Mesh
+    ) => {
+      if (Array.isArray(mesh.material) || !mesh.material) return;
+      const key = `${mesh.geometry.uuid}|${mesh.material.uuid}`;
+      let entry = map.get(key);
+      if (!entry) {
+        entry = { geom: mesh.geometry, mat: mesh.material, meshes: [] };
+        map.set(key, entry);
+      }
+      entry.meshes.push(mesh);
+    };
+
     model.traverse((child) => {
-      if ((child as THREE.Mesh).isMesh) {
-        const mesh = child as THREE.Mesh;
-        const name = mesh.name;
+      if (!(child as THREE.Mesh).isMesh) return;
+      const mesh = child as THREE.Mesh;
+      const name = mesh.name;
 
-        // Soft foliage: NEVER cast shadows (only receive), eliminates 170+ shadow draw calls
-        if (
-          name.includes('Fern') ||
-          name.includes('Grass') ||
-          name.includes('Bush') ||
-          name.includes('Flower')
-        ) {
-          mesh.castShadow = false;
-          mesh.receiveShadow = true;
-        }
+      // Soft foliage: never cast shadows (only receive)
+      if (
+        name.includes('Fern') ||
+        name.includes('Grass') ||
+        name.includes('Bush') ||
+        name.includes('Flower')
+      ) {
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+      }
 
-        if (name.startsWith('Forest_Fern')) {
-          groups.fern.push(mesh);
-        } else if (name.startsWith('Forest_Grass')) {
-          groups.grass.push(mesh);
-        } else if (name.startsWith('Forest_BushB') || name.startsWith('Forest_Bush')) {
-          groups.bush.push(mesh);
-        } else if (name.startsWith('Forest_Maple') || name.startsWith('Forest_Birch')) {
-          treesToAnimate.push(mesh);
+      if (
+        name.startsWith('Forest_Fern') ||
+        name.startsWith('Plant_Fern') ||
+        name.startsWith('Forest_Grass') ||
+        name.startsWith('Plant_GrassTuft') ||
+        name.startsWith('Forest_Bush') ||
+        name.startsWith('Plant_Bush')
+      ) {
+        addToBatch(foliageGroups, mesh);
+      } else if (name.startsWith('Forest_Maple') || name.startsWith('Forest_Birch')) {
+        if (Array.isArray(mesh.material) || !mesh.material) return;
 
-          // Fast, lightweight cylinder collider for tree trunk (replaces massive 350k trimesh)
+        // Parent group holds shared pivot for multi-primitive tree (bark + leaves)
+        const treeRoot =
+          mesh.parent && mesh.parent !== model && mesh.parent.name.startsWith('Forest_')
+            ? mesh.parent
+            : mesh;
+        const treeId = treeRoot.name || `${treeRoot.id}`;
+
+        if (!registeredTreeColliders.has(treeId)) {
+          registeredTreeColliders.add(treeId);
           const worldPos = new THREE.Vector3();
-          mesh.getWorldPosition(worldPos);
-          const trunkRadius = name.includes('Maple') ? 0.48 : 0.38;
+          treeRoot.getWorldPosition(worldPos);
+          const trunkRadius = treeId.includes('Maple') ? 0.48 : 0.38;
           const trunkHalfH = 3.5;
           physics.addCylinderCollider(
             trunkHalfH,
             trunkRadius,
             new THREE.Vector3(worldPos.x, worldPos.y + trunkHalfH, worldPos.z)
           );
+          const idx = treeCounter++;
+          treePhaseMap.set(treeId, {
+            phase: idx * 0.65,
+            speed: 1.1 + (idx % 4) * 0.2,
+          });
+          this.treeMeshes.push(treeRoot);
         }
+
+        const key = `${mesh.geometry.uuid}|${mesh.material.uuid}`;
+        let group = treeGroups.get(key);
+        if (!group) {
+          group = { geom: mesh.geometry, mat: mesh.material, entries: [] };
+          treeGroups.set(key, group);
+        }
+        group.entries.push({ mesh, treeId });
       }
     });
 
-    // Convert individual meshes into high-performance InstancedMesh (1 draw call per foliage type)
-    Object.entries(groups).forEach(([key, meshList]) => {
-      if (meshList.length === 0) return;
-
-      const baseMesh = meshList[0];
-      const geom = baseMesh.geometry;
-      const mat = baseMesh.material;
-
-      const instancedMesh = new THREE.InstancedMesh(geom, mat, meshList.length);
-      instancedMesh.name = `Instanced_${key}`;
+    // 1. Static Foliage InstancedMeshes
+    let foliageBatchedCount = 0;
+    let foliageDrawCalls = 0;
+    foliageGroups.forEach((group, key) => {
+      if (group.meshes.length < 2) return;
+      const instancedMesh = new THREE.InstancedMesh(group.geom, group.mat, group.meshes.length);
+      instancedMesh.name = `Instanced_Foliage_${key.slice(0, 8)}`;
       instancedMesh.castShadow = false;
       instancedMesh.receiveShadow = true;
 
-      meshList.forEach((mesh, idx) => {
+      group.meshes.forEach((mesh, idx) => {
         mesh.updateWorldMatrix(true, false);
         instancedMesh.setMatrixAt(idx, mesh.matrixWorld);
-        // Hide individual original mesh to eliminate draw calls
         mesh.visible = false;
+      });
+      instancedMesh.instanceMatrix.needsUpdate = true;
+      instancedMesh.computeBoundingSphere();
+      scene.add(instancedMesh);
+      foliageBatchedCount += group.meshes.length;
+      foliageDrawCalls++;
+    });
+
+    // 2. Wind-Animated Forest Tree InstancedMeshes
+    let treeMeshCount = 0;
+    let treeDrawCalls = 0;
+    treeGroups.forEach((group, key) => {
+      if (group.entries.length === 0) return;
+      const instancedMesh = new THREE.InstancedMesh(group.geom, group.mat, group.entries.length);
+      instancedMesh.name = `Instanced_Trees_${key.slice(0, 8)}`;
+      instancedMesh.castShadow = true;
+      instancedMesh.receiveShadow = true;
+
+      group.entries.forEach(({ mesh, treeId }, idx) => {
+        mesh.updateWorldMatrix(true, false);
+        const baseMatrix = mesh.matrixWorld.clone();
+        instancedMesh.setMatrixAt(idx, baseMatrix);
+        mesh.visible = false;
+
+        const timing = treePhaseMap.get(treeId) || { phase: idx * 0.65, speed: 1.2 };
+        this.animatedTreeInstances.push({
+          instancedMesh,
+          index: idx,
+          baseMatrix,
+          phase: timing.phase,
+          speed: timing.speed,
+        });
       });
 
       instancedMesh.instanceMatrix.needsUpdate = true;
+      instancedMesh.computeBoundingSphere();
       scene.add(instancedMesh);
-    });
-
-    // Register trees for lightweight ambient canopy wind sway
-    treesToAnimate.forEach((tree, idx) => {
-      this.treeMeshes.push(tree);
-      this.animatedTrees.push({
-        object: tree,
-        baseRotZ: tree.rotation.z,
-        baseRotX: tree.rotation.x,
-        phase: idx * 0.65,
-        speed: 1.1 + (idx % 4) * 0.2,
-      });
+      treeMeshCount += group.entries.length;
+      treeDrawCalls++;
     });
 
     console.log(
       `[ForestManager] Performance optimization complete:\n` +
-      `  - Batched ${groups.fern.length} ferns into 1 InstancedMesh\n` +
-      `  - Batched ${groups.grass.length} grass tufts into 1 InstancedMesh\n` +
-      `  - Batched ${groups.bush.length} bushes into 1 InstancedMesh\n` +
-      `  - Converted ${treesToAnimate.length} trees to lightweight cylinder trunk physics`
+      `  - Batched ${foliageBatchedCount} foliage meshes into ${foliageDrawCalls} InstancedMesh draw calls\n` +
+      `  - Batched ${treeMeshCount} tree sub-meshes (${registeredTreeColliders.size} trees) into ${treeDrawCalls} InstancedMesh draw calls\n` +
+      `  - Registered ${registeredTreeColliders.size} deduplicated cylinder trunk colliders`
     );
   }
 
@@ -115,12 +188,22 @@ export class ForestManager {
   public async loadAndSpawnForest(_walkableMeshes: THREE.Object3D[]): Promise<void> {}
 
   public update(elapsed: number): void {
-    // Gentle natural wind sway across tree canopies
-    for (let i = 0; i < this.animatedTrees.length; i++) {
-      const item = this.animatedTrees[i];
-      const sway = Math.sin(elapsed * item.speed + item.phase) * 0.018;
-      item.object.rotation.z = item.baseRotZ + sway;
-      item.object.rotation.x = item.baseRotX + Math.cos(elapsed * (item.speed * 0.8) + item.phase) * 0.012;
+    if (this.animatedTreeInstances.length === 0) return;
+
+    const updatedMeshes = new Set<THREE.InstancedMesh>();
+    for (let i = 0; i < this.animatedTreeInstances.length; i++) {
+      const item = this.animatedTreeInstances[i];
+      const swayZ = Math.sin(elapsed * item.speed + item.phase) * 0.016;
+      const swayX = Math.cos(elapsed * (item.speed * 0.8) + item.phase) * 0.011;
+      this.tempRotEuler.set(swayX, 0, swayZ);
+      this.tempRotMatrix.makeRotationFromEuler(this.tempRotEuler);
+      this.tempFinalMatrix.multiplyMatrices(item.baseMatrix, this.tempRotMatrix);
+      item.instancedMesh.setMatrixAt(item.index, this.tempFinalMatrix);
+      updatedMeshes.add(item.instancedMesh);
     }
+
+    updatedMeshes.forEach((im) => {
+      im.instanceMatrix.needsUpdate = true;
+    });
   }
 }

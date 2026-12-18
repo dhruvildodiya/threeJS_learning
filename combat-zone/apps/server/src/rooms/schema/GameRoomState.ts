@@ -1,0 +1,23 @@
+import { MapSchema, Schema, type } from "@colyseus/schema";
+import { GAME_CONFIG } from "@combat-zone/game-config";
+
+export class PlayerState extends Schema {
+  @type("string") sessionId: string = "";
+  @type("number") joinedAt: number = 0;
+  @type("number") positionX: number = 0;
+  @type("number") positionY: number = 0;
+  @type("number") positionZ: number = 0;
+  @type("number") yaw: number = 0;
+  @type("number") pitch: number = 0;
+  @type("number") health: number = GAME_CONFIG.startingHealth;
+  @type("boolean") isMoving: boolean = false;
+  @type("boolean") isSprinting: boolean = false;
+  @type("boolean") isCrouching: boolean = false;
+  @type("boolean") isGrounded: boolean = false;
+  @type("boolean") isAlive: boolean = true;
+}
+
+export class GameRoomState extends Schema {
+  @type({ map: PlayerState }) players = new MapSchema<PlayerState>();
+  @type("number") maxPlayers: number = GAME_CONFIG.maxPlayersPerRoom;
+}

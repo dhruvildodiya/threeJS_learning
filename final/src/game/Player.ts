@@ -61,9 +61,13 @@ export class Player {
   private jumpAction: THREE.AnimationAction | null = null;
   private idleAction: THREE.AnimationAction | null = null;
   private rowAction: THREE.AnimationAction | null = null;
+  private rowForwardAction: THREE.AnimationAction | null = null;
+  private rowBackwardAction: THREE.AnimationAction | null = null;
+  private rowTurnLeftAction: THREE.AnimationAction | null = null;
+  private rowTurnRightAction: THREE.AnimationAction | null = null;
   private sitIdleAction: THREE.AnimationAction | null = null;
   private currentAction: THREE.AnimationAction | null = null;
-  private currentAnimState: 'idle' | 'walk' | 'sprint' | 'jump' | 'row' | 'sit_idle' = 'idle';
+  private currentAnimState: 'idle' | 'walk' | 'sprint' | 'jump' | 'row' | 'row_forward' | 'row_backward' | 'row_left' | 'row_right' | 'sit_idle' = 'idle';
   private isInBoat = false;
 
   // Base rest rotations (captured from GLTF model)
@@ -104,6 +108,7 @@ export class Player {
     animations: THREE.AnimationClip[] = []
   ) {
     this.group = characterRoot;
+    (this.raycaster as THREE.Raycaster & { firstHitOnly?: boolean }).firstHitOnly = true;
 
     // Robust bone query matching sanitized names (e.g. UpperLegL) as well as dotted/underscored variants
     const findBone = (targetName: string): THREE.Object3D | null => {
@@ -180,6 +185,21 @@ export class Player {
     const prefix = `${rootName}/`;
 
     animations.forEach((origClip) => {
+      // Only map clips that actually animate humanoid character bones
+      const isCharacterClip = origClip.tracks.some((t) =>
+        t.name.includes('Hips') ||
+        t.name.includes('Spine') ||
+        t.name.includes('UpperLeg') ||
+        t.name.includes('UpperArm') ||
+        t.name.includes('Neck') ||
+        t.name.includes('Chest')
+      );
+
+      if (!isCharacterClip) {
+        console.log(`[Player] Skipping non-character animation clip: "${origClip.name}" (${origClip.tracks.length} tracks)`);
+        return;
+      }
+
       // Fix track names if glTF exported with root container prefix
       let clip = origClip;
       const needsPrefixFix = origClip.tracks.some((t) => t.name.startsWith(prefix));
@@ -198,22 +218,34 @@ export class Player {
       const lowerName = clip.name.toLowerCase();
       const action = this.mixer!.clipAction(clip);
 
-      if (lowerName.includes('sprint') || lowerName.includes('run') || lowerName.includes('fast')) {
+      if (lowerName === 'sprint' || (!this.sprintAction && (lowerName.includes('sprint') || lowerName.includes('run')))) {
         this.sprintAction = action;
         console.log(`[Player] Mapped Sprint action: "${clip.name}" (${clip.duration.toFixed(2)}s)`);
-      } else if (lowerName.includes('walk') || lowerName.includes('jog')) {
+      } else if (lowerName === 'walk' || (!this.walkAction && (lowerName.includes('walk') || lowerName.includes('jog')))) {
         this.walkAction = action;
         console.log(`[Player] Mapped Walk action: "${clip.name}" (${clip.duration.toFixed(2)}s)`);
-      } else if (lowerName.includes('jump') || lowerName.includes('leap') || lowerName.includes('air')) {
+      } else if (lowerName === 'jump' || (!this.jumpAction && (lowerName.includes('jump') || lowerName.includes('leap')))) {
         this.jumpAction = action;
         console.log(`[Player] Mapped Jump action: "${clip.name}" (${clip.duration.toFixed(2)}s)`);
-      } else if (lowerName.includes('row') || lowerName.includes('boat') || lowerName.includes('paddle')) {
+      } else if (lowerName === 'row_forward' || (!this.rowForwardAction && lowerName.includes('row') && lowerName.includes('forward') && !lowerName.includes('oar'))) {
+        this.rowForwardAction = action;
+        console.log(`[Player] Mapped Row Forward action: "${clip.name}" (${clip.duration.toFixed(2)}s, ${clip.tracks.length} tracks)`);
+      } else if (lowerName === 'row_backward' || (!this.rowBackwardAction && lowerName.includes('row') && (lowerName.includes('backward') || lowerName.includes('back')) && !lowerName.includes('oar'))) {
+        this.rowBackwardAction = action;
+        console.log(`[Player] Mapped Row Backward action: "${clip.name}" (${clip.duration.toFixed(2)}s, ${clip.tracks.length} tracks)`);
+      } else if (lowerName === 'row_turnleft' || (!this.rowTurnLeftAction && lowerName.includes('row') && (lowerName.includes('left') || lowerName.includes('turnleft')) && !lowerName.includes('oar'))) {
+        this.rowTurnLeftAction = action;
+        console.log(`[Player] Mapped Row Turn Left action: "${clip.name}" (${clip.duration.toFixed(2)}s, ${clip.tracks.length} tracks)`);
+      } else if (lowerName === 'row_turnright' || (!this.rowTurnRightAction && lowerName.includes('row') && (lowerName.includes('right') || lowerName.includes('turnright')) && !lowerName.includes('oar'))) {
+        this.rowTurnRightAction = action;
+        console.log(`[Player] Mapped Row Turn Right action: "${clip.name}" (${clip.duration.toFixed(2)}s, ${clip.tracks.length} tracks)`);
+      } else if (lowerName === 'row' || (lowerName.includes('row') && !lowerName.includes('oar'))) {
         this.rowAction = action;
-        console.log(`[Player] Mapped Row action: "${clip.name}" (${clip.duration.toFixed(2)}s)`);
+        console.log(`[Player] Mapped Row action: "${clip.name}" (${clip.duration.toFixed(2)}s, ${clip.tracks.length} tracks)`);
       } else if (lowerName.includes('sit')) {
         this.sitIdleAction = action;
-        console.log(`[Player] Mapped Sit Idle action: "${clip.name}" (${clip.duration.toFixed(2)}s)`);
-      } else if (lowerName.includes('idle') || lowerName.includes('rest') || lowerName.includes('breath')) {
+        console.log(`[Player] Mapped Sit Idle action: "${clip.name}" (${clip.duration.toFixed(2)}s, ${clip.tracks.length} tracks)`);
+      } else if (lowerName === 'idle' || (!this.idleAction && (lowerName.includes('idle') || lowerName.includes('rest')))) {
         this.idleAction = action;
         console.log(`[Player] Mapped Idle action: "${clip.name}" (${clip.duration.toFixed(2)}s)`);
       }
@@ -474,15 +506,41 @@ export class Player {
   private updateBoatAnimations(delta: number): void {
     if (!this.mixer) return;
 
-    // Check if player is rowing or steering the boat
-    const isRowing = this.input.forward || this.input.backward || this.input.left || this.input.right;
-    const targetState: 'row' | 'sit_idle' = isRowing ? 'row' : 'sit_idle';
+    // Determine target rowing state based on WASD input
+    let targetState: 'row_forward' | 'row_backward' | 'row_left' | 'row_right' | 'sit_idle' = 'sit_idle';
+
+    if (this.input.forward) {
+      targetState = 'row_forward';
+    } else if (this.input.backward) {
+      targetState = 'row_backward';
+    } else if (this.input.left) {
+      targetState = 'row_left';
+    } else if (this.input.right) {
+      targetState = 'row_right';
+    }
 
     if (this.currentAnimState !== targetState) {
       const prevAction = this.currentAction;
-      const nextAction = targetState === 'row'
-        ? (this.rowAction || this.sitIdleAction || this.idleAction)
-        : (this.sitIdleAction || this.rowAction || this.idleAction);
+      let nextAction: THREE.AnimationAction | null = null;
+
+      switch (targetState) {
+        case 'row_forward':
+          nextAction = this.rowForwardAction || this.rowAction || this.sitIdleAction;
+          break;
+        case 'row_backward':
+          nextAction = this.rowBackwardAction || this.rowAction || this.sitIdleAction;
+          break;
+        case 'row_left':
+          nextAction = this.rowTurnLeftAction || this.rowForwardAction || this.rowAction || this.sitIdleAction;
+          break;
+        case 'row_right':
+          nextAction = this.rowTurnRightAction || this.rowForwardAction || this.rowAction || this.sitIdleAction;
+          break;
+        case 'sit_idle':
+        default:
+          nextAction = this.sitIdleAction || this.rowAction || this.idleAction;
+          break;
+      }
 
       if (nextAction && nextAction !== prevAction) {
         if (prevAction) {
@@ -497,13 +555,8 @@ export class Player {
       this.currentAnimState = targetState;
     }
 
-    if (this.currentAnimState === 'row' && this.rowAction) {
-      // Scale rowing cadence: sprint = faster stroke, reverse = reversed stroke
-      if (this.input.backward) {
-        this.rowAction.timeScale = -0.8;
-      } else {
-        this.rowAction.timeScale = this.input.sprint ? 1.4 : 1.0;
-      }
+    if (this.currentAction && targetState !== 'sit_idle') {
+      this.currentAction.timeScale = this.input.sprint ? 1.4 : 1.0;
     }
 
     this.mixer.update(delta);

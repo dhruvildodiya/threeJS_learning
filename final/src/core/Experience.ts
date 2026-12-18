@@ -35,7 +35,7 @@ export class Experience {
     this.renderer = new Renderer(this.canvas, this.sizes, this.scene, this.camera);
 
     // World systems
-    this.world = new World(this.scene, callbacks);
+    this.world = new World(this.scene, callbacks, this.renderer.instance);
 
     // UI & Controls
     this.debugGUI = new DebugGUI(this.world, this.camera, this.scene);
