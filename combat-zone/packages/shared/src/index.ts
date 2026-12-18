@@ -12,6 +12,9 @@ export interface PlayerStateSnapshot {
   readonly positionX: number;
   readonly positionY: number;
   readonly positionZ: number;
+  readonly velocityX: number;
+  readonly velocityY: number;
+  readonly velocityZ: number;
   readonly yaw: number;
   readonly pitch: number;
   readonly health: number;
@@ -20,6 +23,7 @@ export interface PlayerStateSnapshot {
   readonly isCrouching: boolean;
   readonly isGrounded: boolean;
   readonly isAlive: boolean;
+  readonly lastProcessedInputSequence: number;
 }
 
 export interface RoomSummary {

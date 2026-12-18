@@ -15,6 +15,9 @@ interface SyncedPlayerState {
   positionX: number;
   positionY: number;
   positionZ: number;
+  velocityX: number;
+  velocityY: number;
+  velocityZ: number;
   yaw: number;
   pitch: number;
   health: number;
@@ -23,6 +26,7 @@ interface SyncedPlayerState {
   isCrouching: boolean;
   isGrounded: boolean;
   isAlive: boolean;
+  lastProcessedInputSequence: number;
 }
 
 interface SyncedRoomState {
@@ -225,6 +229,9 @@ export class GameClient {
           positionX: player.positionX,
           positionY: player.positionY,
           positionZ: player.positionZ,
+          velocityX: player.velocityX,
+          velocityY: player.velocityY,
+          velocityZ: player.velocityZ,
           yaw: player.yaw,
           pitch: player.pitch,
           health: player.health,
@@ -233,6 +240,7 @@ export class GameClient {
           isCrouching: player.isCrouching,
           isGrounded: player.isGrounded,
           isAlive: player.isAlive,
+          lastProcessedInputSequence: player.lastProcessedInputSequence,
         };
         players.push(snapshot);
         currentIds.add(player.sessionId);

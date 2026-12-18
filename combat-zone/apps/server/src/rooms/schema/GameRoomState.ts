@@ -7,6 +7,9 @@ export class PlayerState extends Schema {
   @type("number") positionX: number = 0;
   @type("number") positionY: number = 0;
   @type("number") positionZ: number = 0;
+  @type("number") velocityX: number = 0;
+  @type("number") velocityY: number = 0;
+  @type("number") velocityZ: number = 0;
   @type("number") yaw: number = 0;
   @type("number") pitch: number = 0;
   @type("number") health: number = GAME_CONFIG.startingHealth;
@@ -15,6 +18,7 @@ export class PlayerState extends Schema {
   @type("boolean") isCrouching: boolean = false;
   @type("boolean") isGrounded: boolean = false;
   @type("boolean") isAlive: boolean = true;
+  @type("number") lastProcessedInputSequence: number = -1;
 }
 
 export class GameRoomState extends Schema {

@@ -11,8 +11,13 @@ import {
 import { ServerPlayerPhysics } from "../physics/ServerPlayerPhysics.js";
 import { GameRoomState, PlayerState } from "./schema/GameRoomState.js";
 
+export const AUTHORITATIVE_REPLICATION_HZ = 25;
+export const AUTHORITATIVE_PATCH_INTERVAL_MS =
+  1000 / AUTHORITATIVE_REPLICATION_HZ;
+
 export class GameRoom extends Room {
   override maxClients = GAME_CONFIG.maxPlayersPerRoom;
+  override patchRate = AUTHORITATIVE_PATCH_INTERVAL_MS;
   override state = new GameRoomState();
   private nextSpawnIndex = 0;
   private physicsWorld: ServerPhysicsWorld | null = null;
@@ -59,7 +64,7 @@ export class GameRoom extends Room {
     }, SERVER_FIXED_TIMESTEP * 1000);
 
     console.log(
-      `[GameRoom] Created room ${this.roomId} (maxPlayers=${this.maxClients}, colliders=${collisionData.sourceMeshCount} COL_* meshes)`
+      `[GameRoom] Created room ${this.roomId} (maxPlayers=${this.maxClients}, simHz=60, patchHz=${AUTHORITATIVE_REPLICATION_HZ}, colliders=${collisionData.sourceMeshCount} COL_* meshes)`
     );
   }
 
@@ -77,6 +82,9 @@ export class GameRoom extends Room {
     player.positionX = spawn.x;
     player.positionY = spawn.y;
     player.positionZ = spawn.z;
+    player.velocityX = 0;
+    player.velocityY = 0;
+    player.velocityZ = 0;
     player.yaw = spawn.yaw;
     player.pitch = spawn.pitch;
     player.health = GAME_CONFIG.startingHealth;
@@ -85,6 +93,7 @@ export class GameRoom extends Room {
     player.isCrouching = false;
     player.isGrounded = false;
     player.isAlive = true;
+    player.lastProcessedInputSequence = -1;
 
     this.state.players.set(client.sessionId, player);
 

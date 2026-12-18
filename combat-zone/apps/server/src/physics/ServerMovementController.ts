@@ -15,12 +15,16 @@ const GROUND_STICK_VELOCITY = -0.5;
 
 interface PlayerMotionState {
   verticalVelocity: number;
+  velocityX: number;
+  velocityY: number;
+  velocityZ: number;
   isGrounded: boolean;
   wasJumpPressed: boolean;
   yaw: number;
   pitch: number;
   isMoving: boolean;
   isSprinting: boolean;
+  lastProcessedInputSequence: number;
 }
 
 export class ServerMovementController {
@@ -40,12 +44,16 @@ export class ServerMovementController {
   addPlayer(sessionId: string, initialYaw: number, initialPitch: number): void {
     this.motionStates.set(sessionId, {
       verticalVelocity: 0,
+      velocityX: 0,
+      velocityY: 0,
+      velocityZ: 0,
       isGrounded: false,
       wasJumpPressed: false,
       yaw: initialYaw,
       pitch: initialPitch,
       isMoving: false,
       isSprinting: false,
+      lastProcessedInputSequence: -1,
     });
   }
 
@@ -96,6 +104,9 @@ export class ServerMovementController {
       }
 
       if (!playerState.isAlive) {
+        motion.velocityX = 0;
+        motion.velocityY = 0;
+        motion.velocityZ = 0;
         motion.isMoving = false;
         motion.isSprinting = false;
         motion.wasJumpPressed = false;
@@ -103,6 +114,13 @@ export class ServerMovementController {
       }
 
       const stored = inputBuffer.getPlayerInput(sessionId);
+      if (
+        stored &&
+        stored.latestInput.sequence > motion.lastProcessedInputSequence
+      ) {
+        motion.lastProcessedInputSequence = stored.latestInput.sequence;
+      }
+
       const input: MovementInput = stored
         ? stored.latestInput
         : {
@@ -179,6 +197,10 @@ export class ServerMovementController {
         z: currentPos.z + corrected.z,
       });
 
+      const invDt = fixedDt > 0 ? 1 / fixedDt : 0;
+      motion.velocityX = corrected.x * invDt;
+      motion.velocityY = corrected.y * invDt;
+      motion.velocityZ = corrected.z * invDt;
       motion.isGrounded = body.characterController.computedGrounded();
       motion.yaw = input.yaw;
       motion.pitch = input.pitch;
@@ -196,15 +218,39 @@ export class ServerMovementController {
       }
 
       const feet = this.playerPhysics.getFeetPosition(body);
-      playerState.positionX = feet.x;
-      playerState.positionY = feet.y;
-      playerState.positionZ = feet.z;
-      playerState.yaw = motion.yaw;
-      playerState.pitch = motion.pitch;
-      playerState.isMoving = motion.isMoving;
-      playerState.isSprinting = motion.isSprinting;
-      playerState.isCrouching = body.isCrouching;
-      playerState.isGrounded = motion.isGrounded;
+      if (playerState.positionX !== feet.x) playerState.positionX = feet.x;
+      if (playerState.positionY !== feet.y) playerState.positionY = feet.y;
+      if (playerState.positionZ !== feet.z) playerState.positionZ = feet.z;
+      if (playerState.velocityX !== motion.velocityX) {
+        playerState.velocityX = motion.velocityX;
+      }
+      if (playerState.velocityY !== motion.velocityY) {
+        playerState.velocityY = motion.velocityY;
+      }
+      if (playerState.velocityZ !== motion.velocityZ) {
+        playerState.velocityZ = motion.velocityZ;
+      }
+      if (playerState.yaw !== motion.yaw) playerState.yaw = motion.yaw;
+      if (playerState.pitch !== motion.pitch) playerState.pitch = motion.pitch;
+      if (playerState.isMoving !== motion.isMoving) {
+        playerState.isMoving = motion.isMoving;
+      }
+      if (playerState.isSprinting !== motion.isSprinting) {
+        playerState.isSprinting = motion.isSprinting;
+      }
+      if (playerState.isCrouching !== body.isCrouching) {
+        playerState.isCrouching = body.isCrouching;
+      }
+      if (playerState.isGrounded !== motion.isGrounded) {
+        playerState.isGrounded = motion.isGrounded;
+      }
+      if (
+        playerState.lastProcessedInputSequence !==
+        motion.lastProcessedInputSequence
+      ) {
+        playerState.lastProcessedInputSequence =
+          motion.lastProcessedInputSequence;
+      }
     }
   }
 }
