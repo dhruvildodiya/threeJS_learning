@@ -1,4 +1,12 @@
-import type { MovementInput, PlayerStateSnapshot } from "@combat-zone/shared";
+import type { WeaponId } from "@combat-zone/game-config";
+import type {
+  MovementInput,
+  OwnerWeaponStateSnapshot,
+  PlayerDamagedEvent,
+  PlayerStateSnapshot,
+  WeaponFireRequest,
+  WeaponShotEvent,
+} from "@combat-zone/shared";
 import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_ARENA_MODEL_URL,
@@ -11,6 +19,8 @@ import {
 } from "../engine/GameEngine";
 import type { PlayerTelemetry } from "../player/PlayerController";
 import type { PlayerLifecycleSnapshot } from "../player/PlayerLifecycle";
+import type { PredictionDiagnostics } from "../player/PredictionReconciler";
+import type { RemoteInterpolationDiagnostics } from "../players/RemotePlayerManager";
 import type { TargetAimInfo } from "../targets/TrainingTargetManager";
 import type { WeaponManagerSnapshot } from "../weapons/WeaponManager";
 
@@ -23,19 +33,45 @@ const PRESETS: readonly { id: CameraPreset; label: string }[] = [
 
 export interface ArenaViewportProps {
   remotePlayers?: readonly PlayerStateSnapshot[];
+  localPlayer?: PlayerStateSnapshot | null;
+  ownerWeaponState?: OwnerWeaponStateSnapshot | null;
   localSessionId?: string | null;
+  isMultiplayerConnected?: boolean;
   onMovementInput?: (input: MovementInput) => void;
+  onWeaponSwitchRequest?: (weaponId: WeaponId) => void;
+  onWeaponReloadRequest?: () => void;
+  onWeaponFireRequest?: (request: WeaponFireRequest) => void;
+  registerShotEventHandler?: (
+    handler: (event: WeaponShotEvent) => void
+  ) => () => void;
+  registerDamageEventHandler?: (
+    handler: (event: PlayerDamagedEvent) => void
+  ) => () => void;
 }
 
 export function ArenaViewport({
   remotePlayers = [],
+  localPlayer = null,
+  ownerWeaponState = null,
   localSessionId = null,
+  isMultiplayerConnected = false,
   onMovementInput,
+  onWeaponSwitchRequest,
+  onWeaponReloadRequest,
+  onWeaponFireRequest,
+  registerShotEventHandler,
+  registerDamageEventHandler,
 }: ArenaViewportProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const onMovementInputRef = useRef(onMovementInput);
   onMovementInputRef.current = onMovementInput;
+  const onWeaponSwitchRequestRef = useRef(onWeaponSwitchRequest);
+  onWeaponSwitchRequestRef.current = onWeaponSwitchRequest;
+  const onWeaponReloadRequestRef = useRef(onWeaponReloadRequest);
+  onWeaponReloadRequestRef.current = onWeaponReloadRequest;
+  const onWeaponFireRequestRef = useRef(onWeaponFireRequest);
+  onWeaponFireRequestRef.current = onWeaponFireRequest;
   const [cameraMode, setCameraMode] = useState<CameraMode>("fps");
   const [activePreset, setActivePreset] = useState<CameraPreset>("overview");
   const [isPointerLocked, setIsPointerLocked] = useState(false);
@@ -52,7 +88,13 @@ export function ArenaViewport({
   const [lifecycle, setLifecycle] = useState<PlayerLifecycleSnapshot | null>(
     null
   );
+  const [predictionDiag, setPredictionDiag] =
+    useState<PredictionDiagnostics | null>(null);
+  const [remoteDiag, setRemoteDiag] =
+    useState<RemoteInterpolationDiagnostics | null>(null);
+  const [damageFlashActive, setDamageFlashActive] = useState(false);
   const hitTimerRef = useRef<number | null>(null);
+  const damageTimerRef = useRef<number | null>(null);
   const [envStatus, setEnvStatus] = useState<EnvironmentStatus>({
     source: "loading",
     modelUrl: DEFAULT_ARENA_MODEL_URL,
@@ -77,8 +119,19 @@ export function ArenaViewport({
       },
       onTargetAimChange: setAimedTarget,
       onPlayerLifecycleChange: setLifecycle,
+      onPredictionDiagnostics: setPredictionDiag,
+      onRemoteDiagnostics: setRemoteDiag,
       onMovementInput: (input) => {
         onMovementInputRef.current?.(input);
+      },
+      onWeaponSwitchRequest: (weaponId) => {
+        onWeaponSwitchRequestRef.current?.(weaponId);
+      },
+      onWeaponReloadRequest: () => {
+        onWeaponReloadRequestRef.current?.();
+      },
+      onWeaponFireRequest: (request) => {
+        onWeaponFireRequestRef.current?.(request);
       },
       onHitFeedback: () => {
         setHitMarkerActive(true);
@@ -99,6 +152,10 @@ export function ArenaViewport({
         window.clearTimeout(hitTimerRef.current);
         hitTimerRef.current = null;
       }
+      if (damageTimerRef.current !== null) {
+        window.clearTimeout(damageTimerRef.current);
+        damageTimerRef.current = null;
+      }
       engine.dispose();
       engineRef.current = null;
     };
@@ -107,6 +164,45 @@ export function ArenaViewport({
   useEffect(() => {
     engineRef.current?.syncRemotePlayers(remotePlayers, localSessionId);
   }, [remotePlayers, localSessionId]);
+
+  useEffect(() => {
+    engineRef.current?.syncLocalPlayerState(
+      localPlayer,
+      isMultiplayerConnected
+    );
+  }, [localPlayer, isMultiplayerConnected]);
+
+  useEffect(() => {
+    engineRef.current?.syncOwnerWeaponState(
+      ownerWeaponState,
+      isMultiplayerConnected
+    );
+  }, [ownerWeaponState, isMultiplayerConnected]);
+
+  useEffect(() => {
+    if (!registerShotEventHandler) {
+      return;
+    }
+    return registerShotEventHandler((event) => {
+      engineRef.current?.handleRemoteShotEvent(event);
+    });
+  }, [registerShotEventHandler]);
+
+  useEffect(() => {
+    if (!registerDamageEventHandler) {
+      return;
+    }
+    return registerDamageEventHandler(() => {
+      setDamageFlashActive(true);
+      if (damageTimerRef.current !== null) {
+        window.clearTimeout(damageTimerRef.current);
+      }
+      damageTimerRef.current = window.setTimeout(() => {
+        setDamageFlashActive(false);
+        damageTimerRef.current = null;
+      }, 180);
+    });
+  }, [registerDamageEventHandler]);
 
   const handleModeChange = (mode: CameraMode) => {
     setCameraMode(mode);
@@ -143,15 +239,39 @@ export function ArenaViewport({
         </div>
       )}
 
-      {cameraMode === "fps" && lifecycle && lifecycle.state !== "ALIVE" && (
-        <div className="death-overlay" role="status" aria-live="polite">
-          <h2>ELIMINATED</h2>
-          <p>
-            Respawning in{" "}
-            {Math.ceil(lifecycle.respawnRemainingSeconds * 10) / 10}s...
-          </p>
-        </div>
+      {cameraMode === "fps" && damageFlashActive && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: "absolute",
+            inset: 0,
+            pointerEvents: "none",
+            boxShadow: "inset 0 0 90px rgba(239, 68, 68, 0.7)",
+          }}
+        />
       )}
+
+      {cameraMode === "fps" &&
+        isMultiplayerConnected &&
+        localPlayer &&
+        !localPlayer.isAlive && (
+          <div className="death-overlay" role="status" aria-live="polite">
+            <h2>ELIMINATED</h2>
+          </div>
+        )}
+
+      {cameraMode === "fps" &&
+        !isMultiplayerConnected &&
+        lifecycle &&
+        lifecycle.state !== "ALIVE" && (
+          <div className="death-overlay" role="status" aria-live="polite">
+            <h2>ELIMINATED</h2>
+            <p>
+              Respawning in{" "}
+              {Math.ceil(lifecycle.respawnRemainingSeconds * 10) / 10}s...
+            </p>
+          </div>
+        )}
 
       {cameraMode === "fps" &&
         isPointerLocked &&
@@ -317,6 +437,27 @@ export function ArenaViewport({
               </p>
             )}
 
+            {import.meta.env.DEV && predictionDiag && (
+              <p className="controls-hint">
+                Net Pred · Sent: {predictionDiag.lastSentSequence ?? "—"} · Ack:{" "}
+                {predictionDiag.lastAcknowledgedSequence} · Pending:{" "}
+                {predictionDiag.pendingInputCount} · Err:{" "}
+                {predictionDiag.predictionErrorDistance.toFixed(3)}m ·
+                Reconciles: {predictionDiag.reconciliationCount}
+              </p>
+            )}
+
+            {import.meta.env.DEV && remoteDiag && (
+              <p className="controls-hint">
+                Remote Interp · Players: {remoteDiag.remoteCount} · Buf:{" "}
+                {remoteDiag.maxBufferSize} · Delay:{" "}
+                {remoteDiag.interpolationDelayMs}ms · Underflows:{" "}
+                {remoteDiag.totalUnderflows} · Age:{" "}
+                {Math.round(remoteDiag.maxSnapshotAgeMs)}ms · Snaps:{" "}
+                {remoteDiag.totalSnaps}
+              </p>
+            )}
+
             <p className="controls-hint">
               WASD: Move · Shift: Sprint · Ctrl: Crouch · Space: Jump · LMB: Fire · RMB: Scope/ADS · R: Reload · 1-6: Weapon · Esc: Unlock
             </p>
@@ -324,30 +465,41 @@ export function ArenaViewport({
         )}
       </div>
 
-      {cameraMode === "fps" && lifecycle && (
-        <div className="player-health-hud" aria-label="Player Health">
-          <div className="player-health-header">
-            <span>HP</span>
-            <span>
-              {lifecycle.currentHealth} / {lifecycle.maxHealth}
-            </span>
+      {cameraMode === "fps" && (isMultiplayerConnected ? localPlayer : lifecycle) && (() => {
+        const currentHp =
+          isMultiplayerConnected && localPlayer
+            ? localPlayer.health
+            : lifecycle?.currentHealth ?? 0;
+        const maxHp =
+          isMultiplayerConnected && localPlayer
+            ? localPlayer.maxHealth
+            : lifecycle?.maxHealth ?? 100;
+        const pct = maxHp > 0 ? Math.max(0, Math.min(100, (currentHp / maxHp) * 100)) : 0;
+        return (
+          <div className="player-health-hud" aria-label="Player Health">
+            <div className="player-health-header">
+              <span>HP</span>
+              <span>
+                {currentHp} / {maxHp}
+              </span>
+            </div>
+            <div className="player-health-bar">
+              <div
+                className="player-health-fill"
+                style={{
+                  width: `${pct}%`,
+                  backgroundColor:
+                    currentHp > 50
+                      ? "#34d399"
+                      : currentHp > 25
+                        ? "#fbbf24"
+                        : "#ef4444",
+                }}
+              />
+            </div>
           </div>
-          <div className="player-health-bar">
-            <div
-              className="player-health-fill"
-              style={{
-                width: `${(lifecycle.currentHealth / lifecycle.maxHealth) * 100}%`,
-                backgroundColor:
-                  lifecycle.currentHealth > 50
-                    ? "#34d399"
-                    : lifecycle.currentHealth > 25
-                      ? "#fbbf24"
-                      : "#ef4444",
-              }}
-            />
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {cameraMode === "fps" && weaponState?.equipped && (
         <div className="weapon-hud" aria-label="Equipped Weapon">

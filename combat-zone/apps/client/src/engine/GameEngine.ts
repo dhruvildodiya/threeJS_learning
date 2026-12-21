@@ -1,9 +1,19 @@
-import type { MovementInput, PlayerStateSnapshot } from "@combat-zone/shared";
+import { WEAPONS, type WeaponId } from "@combat-zone/game-config";
+import type {
+  MovementInput,
+  OwnerWeaponStateSnapshot,
+  PlayerStateSnapshot,
+  WeaponFireRequest,
+  WeaponShotEvent,
+} from "@combat-zone/shared";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { ArenaColliders } from "../physics/ArenaColliders";
-import { PhysicsWorld } from "../physics/PhysicsWorld";
+import {
+  PHYSICS_FIXED_TIMESTEP,
+  PhysicsWorld,
+} from "../physics/PhysicsWorld";
 import {
   DEFAULT_CAMERA_FOV,
   FirstPersonCamera,
@@ -14,10 +24,17 @@ import {
   type PlayerTelemetry,
 } from "../player/PlayerController";
 import {
+  PredictionReconciler,
+  type PredictionDiagnostics,
+} from "../player/PredictionReconciler";
+import {
   PlayerLifecycle,
   type PlayerLifecycleSnapshot,
 } from "../player/PlayerLifecycle";
-import { RemotePlayerManager } from "../players/RemotePlayerManager";
+import {
+  RemotePlayerManager,
+  type RemoteInterpolationDiagnostics,
+} from "../players/RemotePlayerManager";
 import { WeaponAudioManager } from "../audio/WeaponAudioManager";
 import { TargetEffectsManager } from "../targets/TargetEffectsManager";
 import {
@@ -71,6 +88,13 @@ export interface GameEngineOptions {
   onTargetAimChange?: (target: TargetAimInfo | null) => void;
   onPlayerLifecycleChange?: (snapshot: PlayerLifecycleSnapshot) => void;
   onMovementInput?: (input: MovementInput) => void;
+  onWeaponSwitchRequest?: (weaponId: WeaponId) => void;
+  onWeaponReloadRequest?: () => void;
+  onWeaponFireRequest?: (request: WeaponFireRequest) => void;
+  onPredictionDiagnostics?: (diagnostics: PredictionDiagnostics | null) => void;
+  onRemoteDiagnostics?: (
+    diagnostics: RemoteInterpolationDiagnostics | null
+  ) => void;
 }
 
 export class GameEngine {
@@ -95,6 +119,7 @@ export class GameEngine {
   private readonly weaponEffects: WeaponEffectsManager;
   private readonly weaponAudio = new WeaponAudioManager();
   private readonly playerLifecycle: PlayerLifecycle;
+  private readonly predictionReconciler = new PredictionReconciler();
   private readonly remotePlayers: RemotePlayerManager;
   private targetManager: TrainingTargetManager | null = null;
   private targetEffects: TargetEffectsManager | null = null;
@@ -111,6 +136,13 @@ export class GameEngine {
   private lastAimedTargetKey = "";
   private movementSequence = 0;
   private wasInputActive = false;
+  private isMultiplayerConnected = false;
+  private latestLocalServerState: PlayerStateSnapshot | null = null;
+  private serverLocalAlive = true;
+  private latestOwnerWeaponState: OwnerWeaponStateSnapshot | null = null;
+  private localSessionId: string | null = null;
+  private shotSequence = 0;
+  private lastMultiplayerFireAtMs = Number.NEGATIVE_INFINITY;
   private isDisposed = false;
 
   constructor(canvas: HTMLCanvasElement, options: GameEngineOptions = {}) {
@@ -187,6 +219,7 @@ export class GameEngine {
     }
 
     this.startLoop();
+    this.weaponAudio.preload();
 
     const modelUrl = this.options.modelUrl ?? DEFAULT_ARENA_MODEL_URL;
     this.options.onEnvironmentStatus?.({
@@ -238,6 +271,13 @@ export class GameEngine {
       );
     }
 
+    if (this.isMultiplayerConnected && this.latestLocalServerState) {
+      this.syncLocalPlayerState(this.latestLocalServerState, true);
+    }
+    if (this.isMultiplayerConnected && this.latestOwnerWeaponState) {
+      this.syncOwnerWeaponState(this.latestOwnerWeaponState, true);
+    }
+
     this.options.onWeaponChange?.(this.weaponManager.getSnapshot());
     this.options.onPlayerLifecycleChange?.(this.playerLifecycle.getSnapshot());
   }
@@ -275,6 +315,23 @@ export class GameEngine {
     if (this.isDisposed) {
       return false;
     }
+
+    if (this.isMultiplayerConnected) {
+      if (!this.serverLocalAlive) {
+        return false;
+      }
+      const targetId = this.weaponManager.getWeaponIdBySlot(slot);
+      if (!targetId) {
+        return false;
+      }
+      const currentId = this.weaponManager.getEquippedWeapon()?.definition.id;
+      if (targetId === currentId) {
+        return false;
+      }
+      this.options.onWeaponSwitchRequest?.(targetId);
+      return true;
+    }
+
     const changed = this.weaponManager.switchWeaponBySlot(slot);
     if (changed) {
       this.weaponAudio.stopReload();
@@ -284,6 +341,49 @@ export class GameEngine {
       this.options.onWeaponChange?.(this.weaponManager.getSnapshot());
     }
     return changed;
+  }
+
+  syncOwnerWeaponState(
+    weaponState: OwnerWeaponStateSnapshot | null,
+    isConnected: boolean
+  ): void {
+    if (this.isDisposed) {
+      return;
+    }
+
+    if (!isConnected) {
+      this.latestOwnerWeaponState = null;
+      return;
+    }
+
+    if (!weaponState) {
+      return;
+    }
+
+    const prevWeapon = this.weaponManager.getEquippedWeapon();
+    const prevEquippedId = prevWeapon?.definition.id ?? null;
+    const prevReloading = prevWeapon?.isReloading ?? false;
+    const prevAmmo = prevWeapon?.ammoInMagazine ?? 0;
+
+    this.latestOwnerWeaponState = weaponState;
+    const equippedChanged =
+      this.weaponManager.applyAuthoritativeState(weaponState);
+
+    const nextWeapon = this.weaponManager.getEquippedWeapon();
+    if (equippedChanged || prevEquippedId !== weaponState.equippedWeaponId) {
+      this.weaponAudio.stopReload();
+      this.weaponViewModels.setEquippedWeapon(weaponState.equippedWeaponId);
+    } else if (!prevReloading && weaponState.isReloading) {
+      this.weaponAudio.playReloadStart();
+    } else if (prevReloading && !weaponState.isReloading) {
+      if ((nextWeapon?.ammoInMagazine ?? 0) > prevAmmo) {
+        this.weaponAudio.playReloadComplete();
+      } else {
+        this.weaponAudio.stopReload();
+      }
+    }
+
+    this.options.onWeaponChange?.(this.weaponManager.getSnapshot());
   }
 
   getEquippedWeapon(): WeaponSnapshot | null {
@@ -304,7 +404,118 @@ export class GameEngine {
     if (this.isDisposed) {
       return;
     }
+    this.localSessionId = localSessionId;
     this.remotePlayers.syncPlayers(remotePlayers, localSessionId);
+  }
+
+  handleRemoteShotEvent(event: WeaponShotEvent): void {
+    if (this.isDisposed) {
+      return;
+    }
+    if (
+      this.localSessionId !== null &&
+      event.shooterSessionId === this.localSessionId
+    ) {
+      return;
+    }
+
+    const origin = new THREE.Vector3(
+      event.originX,
+      event.originY,
+      event.originZ
+    );
+
+    if (event.hits.length > 0) {
+      for (const hit of event.hits) {
+        const endPoint = {
+          x: hit.positionX,
+          y: hit.positionY,
+          z: hit.positionZ,
+        };
+        this.weaponEffects.spawnTracer(origin, endPoint);
+        if (hit.hitType === "environment") {
+          this.weaponEffects.spawnImpact({
+            distance: hit.distance,
+            colliderHandle: -1,
+            point: endPoint,
+            normal: {
+              x: hit.normalX,
+              y: hit.normalY,
+              z: hit.normalZ,
+            },
+          });
+        }
+      }
+      return;
+    }
+
+    if (!this.physicsWorld) {
+      return;
+    }
+    const direction = {
+      x: event.dirX,
+      y: event.dirY,
+      z: event.dirZ,
+    };
+    const def = WEAPONS[event.weaponId];
+    const maxRange = def ? def.maxRange : 120;
+    const localHit = this.physicsWorld.castRayWithNormal(
+      origin,
+      direction,
+      maxRange
+    );
+    const endPoint = localHit
+      ? localHit.point
+      : {
+          x: origin.x + direction.x * maxRange,
+          y: origin.y + direction.y * maxRange,
+          z: origin.z + direction.z * maxRange,
+        };
+    this.weaponEffects.spawnTracer(origin, endPoint);
+    if (localHit) {
+      this.weaponEffects.spawnImpact(localHit);
+    }
+  }
+
+  syncLocalPlayerState(
+    localPlayer: PlayerStateSnapshot | null,
+    isConnected: boolean
+  ): void {
+    if (this.isDisposed) {
+      return;
+    }
+
+    if (!isConnected) {
+      if (this.isMultiplayerConnected) {
+        this.isMultiplayerConnected = false;
+        this.latestLocalServerState = null;
+        this.serverLocalAlive = true;
+        this.latestOwnerWeaponState = null;
+        this.localSessionId = null;
+        this.movementSequence = 0;
+        this.shotSequence = 0;
+        this.lastMultiplayerFireAtMs = Number.NEGATIVE_INFINITY;
+        this.predictionReconciler.reset();
+        this.playerController?.clearVisualCorrection();
+        this.options.onPredictionDiagnostics?.(null);
+      }
+      return;
+    }
+
+    this.isMultiplayerConnected = true;
+    this.latestLocalServerState = localPlayer;
+
+    if (!localPlayer || !this.playerController) {
+      return;
+    }
+
+    this.serverLocalAlive = localPlayer.isAlive;
+    this.predictionReconciler.reconcile(
+      localPlayer,
+      this.playerController,
+      PHYSICS_FIXED_TIMESTEP
+    );
+    this.playerController.syncCamera();
   }
 
   respawnAtIndex(index: number): void {
@@ -360,6 +571,7 @@ export class GameEngine {
     this.physicsWorld = null;
 
     this.playerLifecycle.dispose();
+    this.predictionReconciler.reset();
     this.remotePlayers.dispose();
 
     this.targetEffects?.dispose();
@@ -414,11 +626,15 @@ export class GameEngine {
       ) {
         this.playerLifecycle.update(deltaSeconds);
 
-        if (!this.playerLifecycle.isAlive()) {
+        const isAlive =
+          this.playerLifecycle.isAlive() &&
+          (!this.isMultiplayerConnected || this.serverLocalAlive);
+
+        if (!isAlive) {
           if (this.wasInputActive) {
             this.wasInputActive = false;
             const { yaw, pitch } = this.fpsCamera.getOrientation();
-            this.options.onMovementInput?.({
+            const stopInput: MovementInput = {
               sequence: this.movementSequence++,
               forward: 0,
               right: 0,
@@ -427,13 +643,19 @@ export class GameEngine {
               isSprinting: false,
               isCrouching: false,
               jump: false,
-            });
+            };
+            if (this.isMultiplayerConnected) {
+              this.predictionReconciler.recordSentInput(stopInput);
+            }
+            this.options.onMovementInput?.(stopInput);
           }
           this.inputManager.consumeWeaponSlotRequest();
           this.inputManager.consumeWeaponInput();
           this.inputManager.consumeMouseDelta();
           this.fpsCamera.updateRecoil(deltaSeconds);
           this.fpsCamera.updateZoom(DEFAULT_CAMERA_FOV, deltaSeconds);
+          this.playerController.applyVisualSmoothing(deltaSeconds);
+          this.playerController.syncCamera();
           this.weaponEffects.update(deltaSeconds);
           this.targetManager?.update(deltaSeconds);
           this.targetEffects?.update(deltaSeconds);
@@ -449,18 +671,29 @@ export class GameEngine {
         }
 
         const weaponInput = this.inputManager.consumeWeaponInput();
-        if (weaponInput.reloadRequested && this.weaponManager.startReload()) {
-          this.weaponAudio.playReloadStart();
-          this.options.onWeaponChange?.(this.weaponManager.getSnapshot());
-        }
+        if (this.isMultiplayerConnected) {
+          if (weaponInput.reloadRequested) {
+            this.options.onWeaponReloadRequest?.();
+          }
+          const equippedMp = this.weaponManager.getEquippedWeapon();
+          if (equippedMp?.isReloading) {
+            this.weaponManager.updateReloadProgressOnly(deltaSeconds);
+            this.options.onWeaponChange?.(this.weaponManager.getSnapshot());
+          }
+        } else {
+          if (weaponInput.reloadRequested && this.weaponManager.startReload()) {
+            this.weaponAudio.playReloadStart();
+            this.options.onWeaponChange?.(this.weaponManager.getSnapshot());
+          }
 
-        const reloadFinished = this.weaponManager.update(deltaSeconds);
-        const equippedBefore = this.weaponManager.getEquippedWeapon();
-        if (reloadFinished) {
-          this.weaponAudio.playReloadComplete();
-        }
-        if (reloadFinished || equippedBefore?.isReloading) {
-          this.options.onWeaponChange?.(this.weaponManager.getSnapshot());
+          const reloadFinished = this.weaponManager.update(deltaSeconds);
+          const equippedBefore = this.weaponManager.getEquippedWeapon();
+          if (reloadFinished) {
+            this.weaponAudio.playReloadComplete();
+          }
+          if (reloadFinished || equippedBefore?.isReloading) {
+            this.options.onWeaponChange?.(this.weaponManager.getSnapshot());
+          }
         }
 
         const equipped = this.weaponManager.getEquippedWeapon();
@@ -486,11 +719,40 @@ export class GameEngine {
             : DEFAULT_CAMERA_FOV;
         this.fpsCamera.updateZoom(targetFov, deltaSeconds);
 
-        const firedWeapon = this.weaponManager.tryFire(
-          nowMs,
-          weaponInput.fireHeld,
-          weaponInput.fireJustPressed
-        );
+        let firedWeapon = null;
+        if (this.isMultiplayerConnected) {
+          if (
+            equipped &&
+            !equipped.isReloading &&
+            equipped.ammoInMagazine > 0
+          ) {
+            const wantsToFire =
+              equipped.definition.fireMode === "auto"
+                ? weaponInput.fireHeld
+                : weaponInput.fireJustPressed;
+            const cooldownMs = 60_000 / equipped.definition.rpm;
+            if (
+              wantsToFire &&
+              nowMs - this.lastMultiplayerFireAtMs >= cooldownMs
+            ) {
+              this.lastMultiplayerFireAtMs = nowMs;
+              const { yaw, pitch } = this.fpsCamera.getOrientation();
+              this.options.onWeaponFireRequest?.({
+                shotSequence: this.shotSequence++,
+                yaw,
+                pitch,
+                isNewTriggerPress: weaponInput.fireJustPressed,
+              });
+              firedWeapon = equipped;
+            }
+          }
+        } else {
+          firedWeapon = this.weaponManager.tryFire(
+            nowMs,
+            weaponInput.fireHeld,
+            weaponInput.fireJustPressed
+          );
+        }
         if (firedWeapon) {
           const def = firedWeapon.definition;
           this.weaponAudio.playFire(def.id);
@@ -513,7 +775,7 @@ export class GameEngine {
             }
           }
 
-          if (this.targetManager && this.targetEffects) {
+          if (!this.isMultiplayerConnected && this.targetManager && this.targetEffects) {
             const outcomes = this.targetManager.processShotHits(
               shots,
               def.damage
@@ -569,7 +831,7 @@ export class GameEngine {
           controller.fixedUpdate(fixedDt, inputState);
           if (isInputActive) {
             const { yaw, pitch } = camera.getOrientation();
-            this.options.onMovementInput?.({
+            const movementInput: MovementInput = {
               sequence: this.movementSequence++,
               forward: inputState.forward,
               right: inputState.strafe,
@@ -578,7 +840,11 @@ export class GameEngine {
               isSprinting: inputState.sprint,
               isCrouching: inputState.crouch,
               jump: inputState.jump,
-            });
+            };
+            if (this.isMultiplayerConnected) {
+              this.predictionReconciler.recordSentInput(movementInput);
+            }
+            this.options.onMovementInput?.(movementInput);
           }
         });
 
@@ -587,7 +853,7 @@ export class GameEngine {
         } else if (this.wasInputActive) {
           this.wasInputActive = false;
           const { yaw, pitch } = camera.getOrientation();
-          this.options.onMovementInput?.({
+          const stopInput: MovementInput = {
             sequence: this.movementSequence++,
             forward: 0,
             right: 0,
@@ -596,8 +862,13 @@ export class GameEngine {
             isSprinting: false,
             isCrouching: false,
             jump: false,
-          });
+          };
+          if (this.isMultiplayerConnected) {
+            this.predictionReconciler.recordSentInput(stopInput);
+          }
+          this.options.onMovementInput?.(stopInput);
         }
+        controller.applyVisualSmoothing(deltaSeconds);
         controller.syncCamera();
 
         this.camera.getWorldDirection(this.rayDirection);
@@ -640,12 +911,21 @@ export class GameEngine {
         this.targetEffects?.update(deltaSeconds);
         this.remotePlayers.update(deltaSeconds);
 
-        if (
-          this.options.onTelemetry &&
-          nowMs - this.lastTelemetryTimeMs >= 200
-        ) {
+        if (nowMs - this.lastTelemetryTimeMs >= 200) {
           this.lastTelemetryTimeMs = nowMs;
-          this.options.onTelemetry(controller.getTelemetry());
+          this.options.onTelemetry?.(controller.getTelemetry());
+          if (import.meta.env.DEV && this.options.onPredictionDiagnostics) {
+            this.options.onPredictionDiagnostics(
+              this.isMultiplayerConnected
+                ? this.predictionReconciler.getDiagnostics()
+                : null
+            );
+          }
+          if (import.meta.env.DEV && this.options.onRemoteDiagnostics) {
+            this.options.onRemoteDiagnostics(
+              this.remotePlayers.getDiagnostics()
+            );
+          }
         }
       } else {
         this.remotePlayers.update(deltaSeconds);

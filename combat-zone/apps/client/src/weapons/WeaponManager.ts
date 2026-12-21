@@ -3,6 +3,7 @@ import {
   type WeaponDefinition,
   type WeaponId,
 } from "@combat-zone/game-config";
+import type { OwnerWeaponStateSnapshot } from "@combat-zone/shared";
 
 export interface WeaponSnapshot {
   readonly id: WeaponId;
@@ -92,6 +93,16 @@ export class WeaponInstance {
     return true;
   }
 
+  updateVisualReloadProgressOnly(deltaSeconds: number): void {
+    if (!this.isReloading) {
+      return;
+    }
+    this.reloadRemainingSeconds = Math.max(
+      0.001,
+      this.reloadRemainingSeconds - Math.max(0, deltaSeconds)
+    );
+  }
+
   toSnapshot(): WeaponSnapshot {
     const duration = this.definition.reloadTimeSeconds;
     const reloadProgress =
@@ -165,6 +176,42 @@ export class WeaponManager {
       return false;
     }
     return this.switchWeaponById(weaponId);
+  }
+
+  getWeaponIdBySlot(slot: number): WeaponId | null {
+    return this.slotToId.get(slot) ?? null;
+  }
+
+  applyAuthoritativeState(state: OwnerWeaponStateSnapshot): boolean {
+    for (const entry of state.weapons) {
+      const instance = this.instances.get(entry.weaponId);
+      if (!instance) {
+        continue;
+      }
+      instance.ammoInMagazine = entry.ammoInMagazine;
+      instance.reserveAmmo = entry.reserveAmmo;
+      if (entry.weaponId !== state.equippedWeaponId) {
+        instance.cancelReload();
+      }
+    }
+
+    const equippedChanged = this.equippedId !== state.equippedWeaponId;
+    this.equippedId = state.equippedWeaponId;
+
+    const equipped = this.getEquippedWeapon();
+    if (equipped) {
+      equipped.isReloading = state.isReloading;
+      equipped.reloadRemainingSeconds = state.isReloading
+        ? Math.max(0, state.reloadRemainingSeconds)
+        : 0;
+    }
+
+    return equippedChanged;
+  }
+
+  updateReloadProgressOnly(deltaSeconds: number): void {
+    const equipped = this.getEquippedWeapon();
+    equipped?.updateVisualReloadProgressOnly(deltaSeconds);
   }
 
   tryFire(

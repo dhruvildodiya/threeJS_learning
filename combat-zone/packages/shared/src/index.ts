@@ -18,12 +18,15 @@ export interface PlayerStateSnapshot {
   readonly yaw: number;
   readonly pitch: number;
   readonly health: number;
+  readonly maxHealth: number;
   readonly isMoving: boolean;
   readonly isSprinting: boolean;
   readonly isCrouching: boolean;
   readonly isGrounded: boolean;
   readonly isAlive: boolean;
   readonly lastProcessedInputSequence: number;
+  readonly equippedWeaponId: string;
+  readonly isReloading: boolean;
 }
 
 export interface RoomSummary {
@@ -43,3 +46,32 @@ export {
   normalizeYawAngle,
   type MovementInput,
 } from "./movementInput.js";
+
+export {
+  OWNER_WEAPON_STATE_MESSAGE,
+  PLAYER_DAMAGED_MESSAGE,
+  PLAYER_ELIMINATED_MESSAGE,
+  WEAPON_FIRE_MESSAGE,
+  WEAPON_RELOAD_MESSAGE,
+  WEAPON_SHOT_EVENT_MESSAGE,
+  WEAPON_STATE_SYNC_MESSAGE,
+  WEAPON_SWITCH_MESSAGE,
+  WeaponFireRequestSchema,
+  WeaponIdSchema,
+  WeaponReloadRequestSchema,
+  WeaponSwitchRequestSchema,
+  type EnvironmentShotHitResult,
+  type MissShotHitResult,
+  type OwnerWeaponEntry,
+  type OwnerWeaponStateSnapshot,
+  type PlayerDamagedEvent,
+  type PlayerEliminatedEvent,
+  type PlayerShotHitResult,
+  type ShotHitBase,
+  type ShotHitResult,
+  type WeaponFireRequest,
+  type WeaponIdContract,
+  type WeaponReloadRequest,
+  type WeaponShotEvent,
+  type WeaponSwitchRequest,
+} from "./weaponState.js";

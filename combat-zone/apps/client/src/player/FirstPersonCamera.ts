@@ -46,6 +46,14 @@ export class FirstPersonCamera {
     this.applyRotation();
   }
 
+  setOrientation(yaw: number, pitch: number): void {
+    this.yaw = normalizeYawAngle(yaw);
+    this.pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, pitch));
+    this.recoilPitchOffset = 0;
+    this.recoilYawOffset = 0;
+    this.applyRotation();
+  }
+
   applyMouseDelta(deltaX: number, deltaY: number): void {
     if (deltaX === 0 && deltaY === 0) {
       return;

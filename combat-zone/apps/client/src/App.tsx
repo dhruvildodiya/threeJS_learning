@@ -61,10 +61,28 @@ export function App() {
           <section className="arena-stage" aria-label="3D Arena Viewport">
             <ArenaViewport
               remotePlayers={snapshot.room?.remotePlayers ?? []}
+              localPlayer={snapshot.room?.localPlayer ?? null}
+              ownerWeaponState={snapshot.ownerWeaponState}
               localSessionId={snapshot.sessionId}
+              isMultiplayerConnected={isConnected}
               onMovementInput={(input) => {
                 client.sendMovementInput(input);
               }}
+              onWeaponSwitchRequest={(weaponId) => {
+                client.sendWeaponSwitch(weaponId);
+              }}
+              onWeaponReloadRequest={() => {
+                client.sendWeaponReload();
+              }}
+              onWeaponFireRequest={(request) => {
+                client.sendWeaponFire(request);
+              }}
+              registerShotEventHandler={(handler) =>
+                client.subscribeShotEvents(handler)
+              }
+              registerDamageEventHandler={(handler) =>
+                client.subscribeDamageEvents(handler)
+              }
             />
           </section>
         )}

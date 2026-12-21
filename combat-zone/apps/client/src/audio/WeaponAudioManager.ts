@@ -47,6 +47,10 @@ export class WeaponAudioManager {
   private loadingStarted = false;
   private isDisposed = false;
 
+  preload(): void {
+    this.ensureContext();
+  }
+
   playFire(weaponId: WeaponId): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) {
@@ -75,11 +79,7 @@ export class WeaponAudioManager {
       } else {
         source.start(ctx.currentTime);
       }
-      return;
     }
-
-    // Fallback mechanical click while MP3 is still decoding
-    this.playMechanicalClick(320, 95, 0.08, 0.2);
   }
 
   playReloadStart(): void {

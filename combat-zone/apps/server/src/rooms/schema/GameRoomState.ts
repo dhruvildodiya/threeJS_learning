@@ -13,12 +13,15 @@ export class PlayerState extends Schema {
   @type("number") yaw: number = 0;
   @type("number") pitch: number = 0;
   @type("number") health: number = GAME_CONFIG.startingHealth;
+  @type("number") maxHealth: number = GAME_CONFIG.startingHealth;
   @type("boolean") isMoving: boolean = false;
   @type("boolean") isSprinting: boolean = false;
   @type("boolean") isCrouching: boolean = false;
   @type("boolean") isGrounded: boolean = false;
   @type("boolean") isAlive: boolean = true;
   @type("number") lastProcessedInputSequence: number = -1;
+  @type("string") equippedWeaponId: string = "pulse_rifle";
+  @type("boolean") isReloading: boolean = false;
 }
 
 export class GameRoomState extends Schema {

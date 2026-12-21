@@ -3,6 +3,11 @@ import * as THREE from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 import { disposeObject3D } from "../engine/disposal";
+import {
+  DEFAULT_INTERPOLATION_DELAY_MS,
+  RemoteSnapshotBuffer,
+  type RemotePlayerDiagnostics,
+} from "./RemoteSnapshotBuffer";
 
 type AnimKey = "idle" | "walk" | "run" | "death";
 
@@ -10,6 +15,7 @@ export class RemotePlayer {
   readonly sessionId: string;
   private readonly scene: THREE.Scene;
   private readonly rootGroup: THREE.Group;
+  private readonly snapshotBuffer: RemoteSnapshotBuffer;
   private readonly mixer: THREE.AnimationMixer | null = null;
   private readonly actions = new Map<AnimKey, THREE.AnimationAction>();
   private currentAnim: AnimKey | null = null;
@@ -20,10 +26,12 @@ export class RemotePlayer {
     scene: THREE.Scene,
     sessionId: string,
     accentColor: number,
-    sourceGltf: GLTF | null
+    sourceGltf: GLTF | null,
+    interpolationDelayMs: number = DEFAULT_INTERPOLATION_DELAY_MS
   ) {
     this.scene = scene;
     this.sessionId = sessionId;
+    this.snapshotBuffer = new RemoteSnapshotBuffer(interpolationDelayMs);
 
     this.rootGroup = new THREE.Group();
     this.rootGroup.name = `RemotePlayer_${sessionId}`;
@@ -70,35 +78,52 @@ export class RemotePlayer {
     this.scene.add(this.rootGroup);
   }
 
-  applySnapshot(snapshot: PlayerStateSnapshot): void {
+  applySnapshot(
+    snapshot: PlayerStateSnapshot,
+    nowMs: number = performance.now()
+  ): void {
     if (this.isDisposed) {
       return;
     }
 
-    this.rootGroup.position.set(
+    const result = this.snapshotBuffer.push(snapshot, nowMs);
+    if (!result.snapped) {
+      return;
+    }
+
+    this.applyVisualState(
       snapshot.positionX,
       snapshot.positionY,
-      snapshot.positionZ
+      snapshot.positionZ,
+      snapshot.yaw,
+      snapshot.isAlive,
+      snapshot.isCrouching,
+      snapshot.isSprinting,
+      snapshot.isMoving,
+      true
     );
-    this.rootGroup.rotation.y = snapshot.yaw;
-    this.rootGroup.visible = snapshot.isAlive;
-    this.targetScaleY = snapshot.isCrouching ? 0.72 : 1.0;
-
-    if (!snapshot.isAlive) {
-      this.playAnimation("death");
-    } else if (snapshot.isSprinting) {
-      this.playAnimation("run");
-    } else if (snapshot.isMoving) {
-      this.playAnimation("walk");
-    } else {
-      this.playAnimation("idle");
-    }
   }
 
-  update(deltaSeconds: number): void {
+  update(deltaSeconds: number, nowMs: number = performance.now()): void {
     if (this.isDisposed) {
       return;
     }
+
+    const interpolated = this.snapshotBuffer.sample(nowMs);
+    if (interpolated) {
+      this.applyVisualState(
+        interpolated.positionX,
+        interpolated.positionY,
+        interpolated.positionZ,
+        interpolated.yaw,
+        interpolated.isAlive,
+        interpolated.isCrouching,
+        interpolated.isSprinting,
+        interpolated.isMoving,
+        false
+      );
+    }
+
     this.mixer?.update(deltaSeconds);
 
     const diffY = this.targetScaleY - this.rootGroup.scale.y;
@@ -109,15 +134,51 @@ export class RemotePlayer {
     }
   }
 
+  getDiagnostics(nowMs: number = performance.now()): RemotePlayerDiagnostics {
+    return this.snapshotBuffer.getDiagnostics(nowMs);
+  }
+
   dispose(): void {
     if (this.isDisposed) {
       return;
     }
     this.isDisposed = true;
+    this.snapshotBuffer.clear();
     this.mixer?.stopAllAction();
     this.actions.clear();
     this.scene.remove(this.rootGroup);
     disposeObject3D(this.rootGroup);
+  }
+
+  private applyVisualState(
+    positionX: number,
+    positionY: number,
+    positionZ: number,
+    yaw: number,
+    isAlive: boolean,
+    isCrouching: boolean,
+    isSprinting: boolean,
+    isMoving: boolean,
+    snapScale: boolean
+  ): void {
+    this.rootGroup.position.set(positionX, positionY, positionZ);
+    this.rootGroup.rotation.y = yaw;
+    this.rootGroup.visible = isAlive;
+    this.targetScaleY = isCrouching ? 0.72 : 1.0;
+
+    if (snapScale) {
+      this.rootGroup.scale.y = this.targetScaleY;
+    }
+
+    if (!isAlive) {
+      this.playAnimation("death");
+    } else if (isSprinting) {
+      this.playAnimation("run");
+    } else if (isMoving) {
+      this.playAnimation("walk");
+    } else {
+      this.playAnimation("idle");
+    }
   }
 
   private bindAnimations(clips: readonly THREE.AnimationClip[]): void {

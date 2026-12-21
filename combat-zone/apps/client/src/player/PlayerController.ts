@@ -1,21 +1,25 @@
+import { MOVEMENT_CONFIG } from "@combat-zone/game-config";
+import type { MovementInput } from "@combat-zone/shared";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
 import { PHYSICS_GRAVITY_Y, type PhysicsWorld } from "../physics/PhysicsWorld";
 import type { FirstPersonCamera } from "./FirstPersonCamera";
 import type { MovementInputState } from "./InputManager";
 
-export const PLAYER_WALK_SPEED = 5.0;
-export const PLAYER_SPRINT_SPEED = 7.0;
-export const PLAYER_CROUCH_SPEED = 2.5;
-export const PLAYER_JUMP_VELOCITY = 5.5;
+export const PLAYER_WALK_SPEED = MOVEMENT_CONFIG.walkSpeed;
+export const PLAYER_SPRINT_SPEED = MOVEMENT_CONFIG.sprintSpeed;
+export const PLAYER_CROUCH_SPEED = MOVEMENT_CONFIG.crouchSpeed;
+export const PLAYER_JUMP_VELOCITY = MOVEMENT_CONFIG.jumpImpulse;
 
-const CAPSULE_RADIUS = 0.35;
-const STAND_HALF_HEIGHT = 0.55;
-const CROUCH_HALF_HEIGHT = 0.28;
+const CAPSULE_RADIUS = MOVEMENT_CONFIG.capsuleRadius;
+const STAND_HALF_HEIGHT = MOVEMENT_CONFIG.standHalfHeight;
+const CROUCH_HALF_HEIGHT = MOVEMENT_CONFIG.crouchHalfHeight;
 const STAND_EYE_HEIGHT = 1.62;
 const CROUCH_EYE_HEIGHT = 1.08;
 const MAX_FALL_SPEED = -30.0;
 const GROUND_STICK_VELOCITY = -0.5;
+const VISUAL_CORRECTION_SMOOTH_SPEED = 22.0;
+const MAX_VISUAL_CORRECTION_OFFSET = 1.5;
 
 export interface PlayerTelemetry {
   grounded: boolean;
@@ -23,6 +27,43 @@ export interface PlayerTelemetry {
   sprinting: boolean;
   speed: number;
   position: { x: number; y: number; z: number };
+}
+
+export interface PlayerSimulationState {
+  readonly feetX: number;
+  readonly feetY: number;
+  readonly feetZ: number;
+  readonly verticalVelocity: number;
+  readonly horizontalSpeed: number;
+  readonly isCrouching: boolean;
+  readonly isGrounded: boolean;
+  readonly isSprinting: boolean;
+  readonly wasJumpPressed: boolean;
+  readonly halfHeight: number;
+}
+
+export interface AuthoritativeSimulationState {
+  readonly positionX: number;
+  readonly positionY: number;
+  readonly positionZ: number;
+  readonly velocityY: number;
+  readonly isCrouching: boolean;
+  readonly isGrounded: boolean;
+  readonly wasJumpPressed: boolean;
+}
+
+export interface AuthoritativeSpawnState extends AuthoritativeSimulationState {
+  readonly yaw: number;
+  readonly pitch: number;
+}
+
+interface StepParams {
+  readonly forward: number;
+  readonly strafe: number;
+  readonly yaw: number;
+  readonly sprint: boolean;
+  readonly crouch: boolean;
+  readonly jump: boolean;
 }
 
 export class PlayerController {
@@ -39,12 +80,12 @@ export class PlayerController {
   private verticalVelocity = 0;
   private horizontalSpeed = 0;
   private isSprinting = false;
+  private wasJumpPressed = false;
   private isDisposed = false;
 
-  private readonly forwardVec = new THREE.Vector3();
-  private readonly rightVec = new THREE.Vector3();
-  private readonly moveDir = new THREE.Vector3();
   private readonly feetPosition = new THREE.Vector3();
+  private readonly visualCorrectionOffset = new THREE.Vector3();
+  private readonly smoothedFeetPosition = new THREE.Vector3();
 
   constructor(physicsWorld: PhysicsWorld, fpsCamera: FirstPersonCamera) {
     this.physicsWorld = physicsWorld;
@@ -79,12 +120,15 @@ export class PlayerController {
       return;
     }
 
-    this.setCapsuleHalfHeight(STAND_HALF_HEIGHT);
+    this.setCapsuleHalfHeight(STAND_HALF_HEIGHT, true);
     this.isCrouching = false;
     this.currentEyeHeight = STAND_EYE_HEIGHT;
     this.verticalVelocity = 0;
     this.isGrounded = false;
     this.horizontalSpeed = 0;
+    this.isSprinting = false;
+    this.wasJumpPressed = false;
+    this.visualCorrectionOffset.set(0, 0, 0);
 
     const centerY =
       position.y + this.currentHalfHeight + CAPSULE_RADIUS + 0.05;
@@ -97,6 +141,7 @@ export class PlayerController {
       y: centerY,
       z: position.z,
     });
+    this.physicsWorld.world.propagateModifiedBodyPositionsToColliders();
 
     this.fpsCamera.setOrientationFromQuaternion(quaternion);
     this.syncCamera();
@@ -107,67 +152,156 @@ export class PlayerController {
       return;
     }
 
-    this.updateCrouchState(input.crouch);
-
     const targetEyeHeight = this.isCrouching
       ? CROUCH_EYE_HEIGHT
       : STAND_EYE_HEIGHT;
     this.currentEyeHeight +=
       (targetEyeHeight - this.currentEyeHeight) * Math.min(1, fixedDt * 14);
 
-    this.fpsCamera.getHorizontalVectors(this.forwardVec, this.rightVec);
-    this.moveDir
-      .set(0, 0, 0)
-      .addScaledVector(this.forwardVec, input.forward)
-      .addScaledVector(this.rightVec, input.strafe);
-
-    const hasHorizontalInput = this.moveDir.lengthSq() > 0;
-    if (hasHorizontalInput) {
-      this.moveDir.normalize();
-    }
-
-    this.isSprinting = !this.isCrouching && input.sprint && input.forward > 0;
-    const moveSpeed = this.isCrouching
-      ? PLAYER_CROUCH_SPEED
-      : this.isSprinting
-        ? PLAYER_SPRINT_SPEED
-        : PLAYER_WALK_SPEED;
-
-    this.horizontalSpeed = hasHorizontalInput ? moveSpeed : 0;
-
-    if (this.isGrounded && input.jump) {
-      this.verticalVelocity = PLAYER_JUMP_VELOCITY;
-      this.isGrounded = false;
-    } else if (this.isGrounded && this.verticalVelocity < 0) {
-      this.verticalVelocity = GROUND_STICK_VELOCITY;
-    }
-
-    this.verticalVelocity = Math.max(
-      MAX_FALL_SPEED,
-      this.verticalVelocity + PHYSICS_GRAVITY_Y * fixedDt
+    const { yaw } = this.fpsCamera.getOrientation();
+    this.stepSimulation(
+      fixedDt,
+      {
+        forward: input.forward,
+        strafe: input.strafe,
+        yaw,
+        sprint: input.sprint,
+        crouch: input.crouch,
+        jump: input.jump,
+      },
+      false
     );
+  }
 
-    const desiredTranslation = {
-      x: this.moveDir.x * moveSpeed * fixedDt,
-      y: this.verticalVelocity * fixedDt,
-      z: this.moveDir.z * moveSpeed * fixedDt,
+  replayStep(fixedDt: number, input: MovementInput): void {
+    if (this.isDisposed) {
+      return;
+    }
+    this.stepSimulation(
+      fixedDt,
+      {
+        forward: input.forward,
+        strafe: input.right,
+        yaw: input.yaw,
+        sprint: input.isSprinting,
+        crouch: input.isCrouching,
+        jump: input.jump,
+      },
+      true
+    );
+  }
+
+  getSimulationState(): PlayerSimulationState {
+    const feet = this.getFeetPosition();
+    return {
+      feetX: feet.x,
+      feetY: feet.y,
+      feetZ: feet.z,
+      verticalVelocity: this.verticalVelocity,
+      horizontalSpeed: this.horizontalSpeed,
+      isCrouching: this.isCrouching,
+      isGrounded: this.isGrounded,
+      isSprinting: this.isSprinting,
+      wasJumpPressed: this.wasJumpPressed,
+      halfHeight: this.currentHalfHeight,
     };
+  }
 
-    this.characterController.computeColliderMovement(
-      this.collider,
-      desiredTranslation
-    );
+  restoreSimulationState(state: PlayerSimulationState): void {
+    if (this.isDisposed) {
+      return;
+    }
+    this.setCapsuleHalfHeight(state.halfHeight, true);
+    const centerY = state.feetY + this.currentHalfHeight + CAPSULE_RADIUS;
+    const center = { x: state.feetX, y: centerY, z: state.feetZ };
+    this.rigidBody.setTranslation(center, true);
+    this.rigidBody.setNextKinematicTranslation(center);
+    this.physicsWorld.world.propagateModifiedBodyPositionsToColliders();
 
-    const corrected = this.characterController.computedMovement();
-    const currentPos = this.rigidBody.translation();
+    this.verticalVelocity = state.verticalVelocity;
+    this.horizontalSpeed = state.horizontalSpeed;
+    this.isCrouching = state.isCrouching;
+    this.isGrounded = state.isGrounded;
+    this.isSprinting = state.isSprinting;
+    this.wasJumpPressed = state.wasJumpPressed;
+  }
 
-    this.rigidBody.setNextKinematicTranslation({
-      x: currentPos.x + corrected.x,
-      y: currentPos.y + corrected.y,
-      z: currentPos.z + corrected.z,
-    });
+  setAuthoritativeState(state: AuthoritativeSimulationState): void {
+    if (this.isDisposed) {
+      return;
+    }
+    const targetHalfHeight = state.isCrouching
+      ? CROUCH_HALF_HEIGHT
+      : STAND_HALF_HEIGHT;
+    this.setCapsuleHalfHeight(targetHalfHeight, true);
 
-    this.isGrounded = this.characterController.computedGrounded();
+    const centerY =
+      state.positionY + this.currentHalfHeight + CAPSULE_RADIUS;
+    const center = {
+      x: state.positionX,
+      y: centerY,
+      z: state.positionZ,
+    };
+    this.rigidBody.setTranslation(center, true);
+    this.rigidBody.setNextKinematicTranslation(center);
+    this.physicsWorld.world.propagateModifiedBodyPositionsToColliders();
+
+    this.isCrouching = state.isCrouching;
+    this.isGrounded = state.isGrounded;
+    this.verticalVelocity =
+      state.isGrounded && Math.abs(state.velocityY) < 0.02
+        ? GROUND_STICK_VELOCITY
+        : state.velocityY;
+    this.wasJumpPressed = state.wasJumpPressed;
+    this.horizontalSpeed = 0;
+    this.isSprinting = false;
+  }
+
+  snapToServerSpawn(state: AuthoritativeSpawnState): void {
+    if (this.isDisposed) {
+      return;
+    }
+    this.clearVisualCorrection();
+    this.setAuthoritativeState(state);
+    this.currentEyeHeight = state.isCrouching
+      ? CROUCH_EYE_HEIGHT
+      : STAND_EYE_HEIGHT;
+    this.fpsCamera.setOrientation(state.yaw, state.pitch);
+    this.syncCamera();
+  }
+
+  addVisualCorrectionDelta(dx: number, dy: number, dz: number): void {
+    this.visualCorrectionOffset.x += dx;
+    this.visualCorrectionOffset.y += dy;
+    this.visualCorrectionOffset.z += dz;
+    if (this.visualCorrectionOffset.length() > MAX_VISUAL_CORRECTION_OFFSET) {
+      this.visualCorrectionOffset.setLength(MAX_VISUAL_CORRECTION_OFFSET);
+    }
+  }
+
+  applyVisualSmoothing(deltaSeconds: number): void {
+    if (this.visualCorrectionOffset.lengthSq() === 0) {
+      return;
+    }
+    const clampedDt = Math.max(0, deltaSeconds);
+    const decay = Math.exp(-VISUAL_CORRECTION_SMOOTH_SPEED * clampedDt);
+    this.visualCorrectionOffset.multiplyScalar(decay);
+    if (this.visualCorrectionOffset.lengthSq() < 0.0005 * 0.0005) {
+      this.visualCorrectionOffset.set(0, 0, 0);
+    }
+  }
+
+  clearVisualCorrection(): void {
+    this.visualCorrectionOffset.set(0, 0, 0);
+  }
+
+  getFeetPosition(): { x: number; y: number; z: number } {
+    const pos = this.rigidBody.translation();
+    return {
+      x: pos.x,
+      y: pos.y - this.currentHalfHeight - CAPSULE_RADIUS,
+      z: pos.z,
+    };
   }
 
   syncCamera(): void {
@@ -180,7 +314,13 @@ export class PlayerController {
       pos.y - this.currentHalfHeight - CAPSULE_RADIUS,
       pos.z
     );
-    this.fpsCamera.updatePosition(this.feetPosition, this.currentEyeHeight);
+    this.smoothedFeetPosition
+      .copy(this.feetPosition)
+      .add(this.visualCorrectionOffset);
+    this.fpsCamera.updatePosition(
+      this.smoothedFeetPosition,
+      this.currentEyeHeight
+    );
   }
 
   getCollider(): RAPIER.Collider {
@@ -203,15 +343,19 @@ export class PlayerController {
   }
 
   getTelemetry(): PlayerTelemetry {
+    const pos = this.rigidBody.translation();
+    const feetX = pos.x;
+    const feetY = pos.y - this.currentHalfHeight - CAPSULE_RADIUS;
+    const feetZ = pos.z;
     return {
       grounded: this.isGrounded,
       crouching: this.isCrouching,
       sprinting: this.isSprinting,
       speed: this.horizontalSpeed,
       position: {
-        x: Number(this.feetPosition.x.toFixed(2)),
-        y: Number(this.feetPosition.y.toFixed(2)),
-        z: Number(this.feetPosition.z.toFixed(2)),
+        x: Number(feetX.toFixed(2)),
+        y: Number(feetY.toFixed(2)),
+        z: Number(feetZ.toFixed(2)),
       },
     };
   }
@@ -226,16 +370,99 @@ export class PlayerController {
     world.removeRigidBody(this.rigidBody);
   }
 
-  private updateCrouchState(wantsCrouch: boolean): void {
+  private stepSimulation(
+    fixedDt: number,
+    params: StepParams,
+    immediateAdvance: boolean
+  ): void {
+    this.updateCrouchState(params.crouch, immediateAdvance);
+
+    const fwdX = -Math.sin(params.yaw);
+    const fwdZ = -Math.cos(params.yaw);
+    const rightX = Math.cos(params.yaw);
+    const rightZ = -Math.sin(params.yaw);
+
+    let moveX = fwdX * params.forward + rightX * params.strafe;
+    let moveZ = fwdZ * params.forward + rightZ * params.strafe;
+    const lenSq = moveX * moveX + moveZ * moveZ;
+    const hasHorizontalInput = lenSq > 0.0001;
+
+    if (hasHorizontalInput) {
+      const len = Math.sqrt(lenSq);
+      moveX /= len;
+      moveZ /= len;
+    } else {
+      moveX = 0;
+      moveZ = 0;
+    }
+
+    this.isSprinting = !this.isCrouching && params.sprint && params.forward > 0;
+    const moveSpeed = this.isCrouching
+      ? PLAYER_CROUCH_SPEED
+      : this.isSprinting
+        ? PLAYER_SPRINT_SPEED
+        : PLAYER_WALK_SPEED;
+
+    this.horizontalSpeed = hasHorizontalInput ? moveSpeed : 0;
+
+    const jumpPressedNow = params.jump && !this.wasJumpPressed;
+    this.wasJumpPressed = params.jump;
+
+    if (this.isGrounded && jumpPressedNow) {
+      this.verticalVelocity = PLAYER_JUMP_VELOCITY;
+      this.isGrounded = false;
+    } else if (this.isGrounded && this.verticalVelocity < 0) {
+      this.verticalVelocity = GROUND_STICK_VELOCITY;
+    }
+
+    this.verticalVelocity = Math.max(
+      MAX_FALL_SPEED,
+      this.verticalVelocity + PHYSICS_GRAVITY_Y * fixedDt
+    );
+
+    const desiredTranslation = {
+      x: moveX * moveSpeed * fixedDt,
+      y: this.verticalVelocity * fixedDt,
+      z: moveZ * moveSpeed * fixedDt,
+    };
+
+    this.characterController.computeColliderMovement(
+      this.collider,
+      desiredTranslation
+    );
+
+    const corrected = this.characterController.computedMovement();
+    const currentPos = this.rigidBody.translation();
+    const nextPos = {
+      x: currentPos.x + corrected.x,
+      y: currentPos.y + corrected.y,
+      z: currentPos.z + corrected.z,
+    };
+
+    if (immediateAdvance) {
+      this.rigidBody.setTranslation(nextPos, true);
+      this.rigidBody.setNextKinematicTranslation(nextPos);
+      this.physicsWorld.world.propagateModifiedBodyPositionsToColliders();
+    } else {
+      this.rigidBody.setNextKinematicTranslation(nextPos);
+    }
+
+    this.isGrounded = this.characterController.computedGrounded();
+  }
+
+  private updateCrouchState(
+    wantsCrouch: boolean,
+    propagateImmediately: boolean
+  ): void {
     if (wantsCrouch && !this.isCrouching) {
       this.isCrouching = true;
-      this.setCapsuleHalfHeight(CROUCH_HALF_HEIGHT);
+      this.setCapsuleHalfHeight(CROUCH_HALF_HEIGHT, propagateImmediately);
       return;
     }
 
     if (!wantsCrouch && this.isCrouching && this.canStandUp()) {
       this.isCrouching = false;
-      this.setCapsuleHalfHeight(STAND_HALF_HEIGHT);
+      this.setCapsuleHalfHeight(STAND_HALF_HEIGHT, propagateImmediately);
     }
   }
 
@@ -264,17 +491,22 @@ export class PlayerController {
     return hit === null;
   }
 
-  private setCapsuleHalfHeight(targetHalfHeight: number): void {
+  private setCapsuleHalfHeight(
+    targetHalfHeight: number,
+    propagateImmediately: boolean
+  ): void {
     if (this.currentHalfHeight === targetHalfHeight) {
       return;
     }
     const deltaHalf = targetHalfHeight - this.currentHalfHeight;
     const pos = this.rigidBody.translation();
     this.collider.setHalfHeight(targetHalfHeight);
-    this.rigidBody.setTranslation(
-      { x: pos.x, y: pos.y + deltaHalf, z: pos.z },
-      true
-    );
+    const adjusted = { x: pos.x, y: pos.y + deltaHalf, z: pos.z };
+    this.rigidBody.setTranslation(adjusted, true);
+    this.rigidBody.setNextKinematicTranslation(adjusted);
+    if (propagateImmediately) {
+      this.physicsWorld.world.propagateModifiedBodyPositionsToColliders();
+    }
     this.currentHalfHeight = targetHalfHeight;
   }
 }

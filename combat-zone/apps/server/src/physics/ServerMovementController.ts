@@ -198,9 +198,12 @@ export class ServerMovementController {
       });
 
       const invDt = fixedDt > 0 ? 1 / fixedDt : 0;
-      motion.velocityX = corrected.x * invDt;
-      motion.velocityY = corrected.y * invDt;
-      motion.velocityZ = corrected.z * invDt;
+      const vx = corrected.x * invDt;
+      const vy = corrected.y * invDt;
+      const vz = corrected.z * invDt;
+      motion.velocityX = Math.abs(vx) < 0.02 ? 0 : vx;
+      motion.velocityY = Math.abs(vy) < 0.02 ? 0 : vy;
+      motion.velocityZ = Math.abs(vz) < 0.02 ? 0 : vz;
       motion.isGrounded = body.characterController.computedGrounded();
       motion.yaw = input.yaw;
       motion.pitch = input.pitch;

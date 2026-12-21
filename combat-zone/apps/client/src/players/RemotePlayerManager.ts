@@ -4,8 +4,18 @@ import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { AssetLoader } from "../engine/AssetLoader";
 import { disposeObject3D } from "../engine/disposal";
 import { RemotePlayer } from "./RemotePlayer";
+import { DEFAULT_INTERPOLATION_DELAY_MS } from "./RemoteSnapshotBuffer";
 
 export const REMOTE_CHARACTER_MODEL_URL = "/models/female/SciFi.gltf";
+
+export interface RemoteInterpolationDiagnostics {
+  readonly remoteCount: number;
+  readonly maxBufferSize: number;
+  readonly interpolationDelayMs: number;
+  readonly totalUnderflows: number;
+  readonly maxSnapshotAgeMs: number;
+  readonly totalSnaps: number;
+}
 
 const PLAYER_ACCENT_COLORS = [
   0x38bdf8,
@@ -17,6 +27,7 @@ const PLAYER_ACCENT_COLORS = [
 export class RemotePlayerManager {
   private readonly scene: THREE.Scene;
   private readonly assetLoader: AssetLoader;
+  private readonly interpolationDelayMs: number;
   private readonly players = new Map<string, RemotePlayer>();
   private readonly playerColors = new Map<string, number>();
 
@@ -30,10 +41,12 @@ export class RemotePlayerManager {
 
   constructor(
     scene: THREE.Scene,
-    assetLoader: AssetLoader = new AssetLoader()
+    assetLoader: AssetLoader = new AssetLoader(),
+    interpolationDelayMs: number = DEFAULT_INTERPOLATION_DELAY_MS
   ) {
     this.scene = scene;
     this.assetLoader = assetLoader;
+    this.interpolationDelayMs = interpolationDelayMs;
   }
 
   async loadCharacterAsset(
@@ -95,6 +108,7 @@ export class RemotePlayerManager {
       return;
     }
 
+    const nowMs = performance.now();
     const activeIds = new Set<string>();
     for (const snapshot of remotePlayers) {
       if (localSessionId !== null && snapshot.sessionId === localSessionId) {
@@ -109,12 +123,13 @@ export class RemotePlayerManager {
           this.scene,
           snapshot.sessionId,
           accentColor,
-          this.sourceGltf
+          this.sourceGltf,
+          this.interpolationDelayMs
         );
         this.players.set(snapshot.sessionId, player);
       }
 
-      player.applySnapshot(snapshot);
+      player.applySnapshot(snapshot, nowMs);
     }
 
     for (const [sessionId, player] of this.players) {
@@ -129,9 +144,44 @@ export class RemotePlayerManager {
     if (this.isDisposed) {
       return;
     }
+    const nowMs = performance.now();
     for (const player of this.players.values()) {
-      player.update(deltaSeconds);
+      player.update(deltaSeconds, nowMs);
     }
+  }
+
+  getDiagnostics(
+    nowMs: number = performance.now()
+  ): RemoteInterpolationDiagnostics | null {
+    if (this.players.size === 0) {
+      return null;
+    }
+
+    let maxBufferSize = 0;
+    let totalUnderflows = 0;
+    let maxSnapshotAgeMs = 0;
+    let totalSnaps = 0;
+
+    for (const player of this.players.values()) {
+      const diag = player.getDiagnostics(nowMs);
+      if (diag.bufferSize > maxBufferSize) {
+        maxBufferSize = diag.bufferSize;
+      }
+      totalUnderflows += diag.underflowCount;
+      if (diag.snapshotAgeMs > maxSnapshotAgeMs) {
+        maxSnapshotAgeMs = diag.snapshotAgeMs;
+      }
+      totalSnaps += diag.snapCount;
+    }
+
+    return {
+      remoteCount: this.players.size,
+      maxBufferSize,
+      interpolationDelayMs: this.interpolationDelayMs,
+      totalUnderflows,
+      maxSnapshotAgeMs,
+      totalSnaps,
+    };
   }
 
   getRemotePlayerCount(): number {
