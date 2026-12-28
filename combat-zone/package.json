@@ -9,6 +9,7 @@
     "dev": "turbo run dev",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
+    "test": "node tests/run_all.mjs",
     "clean": "turbo run clean && rm -rf node_modules"
   },
   "devDependencies": {

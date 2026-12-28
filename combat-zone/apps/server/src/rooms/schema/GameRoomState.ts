@@ -22,9 +22,27 @@ export class PlayerState extends Schema {
   @type("number") lastProcessedInputSequence: number = -1;
   @type("string") equippedWeaponId: string = "pulse_rifle";
   @type("boolean") isReloading: boolean = false;
+  @type("number") kills: number = 0;
+  @type("number") deaths: number = 0;
+  @type("number") score: number = 0;
+  @type("boolean") isReady: boolean = false;
+  @type("boolean") rematchVote: boolean = false;
 }
 
 export class GameRoomState extends Schema {
   @type({ map: PlayerState }) players = new MapSchema<PlayerState>();
+  @type("number") minPlayers: number = GAME_CONFIG.minPlayersToStart;
   @type("number") maxPlayers: number = GAME_CONFIG.maxPlayersPerRoom;
+  @type("number") matchId: number = 0;
+  @type("string") matchState: string = "WAITING";
+  @type("boolean") canStartMatch: boolean = false;
+  @type("number") countdownEndsAtMs: number = 0;
+  @type("number") matchEndsAtMs: number = 0;
+  @type("number") serverTimeMs: number = 0;
+  @type("string") matchEndReason: string = "";
+  @type("string") matchOutcome: string = "";
+  @type("string") matchResultJson: string = "";
+  @type("number") rematchVoteCount: number = 0;
+  @type("number") rematchRequiredVotes: number = 0;
+  @type("boolean") canRematch: boolean = false;
 }

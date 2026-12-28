@@ -57,6 +57,10 @@ export class ServerMovementController {
     });
   }
 
+  resetPlayer(sessionId: string, yaw: number, pitch: number): void {
+    this.addPlayer(sessionId, yaw, pitch);
+  }
+
   removePlayer(sessionId: string): void {
     this.motionStates.delete(sessionId);
   }

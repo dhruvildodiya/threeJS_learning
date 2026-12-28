@@ -104,6 +104,27 @@ export class ServerPlayerPhysics {
     };
   }
 
+  respawnPlayer(
+    sessionId: string,
+    spawn: ArenaSpawnConfig
+  ): { x: number; y: number; z: number } | null {
+    const body = this.players.get(sessionId);
+    if (!body) {
+      return null;
+    }
+
+    body.isCrouching = false;
+    this.setCapsuleHalfHeight(body, SERVER_PLAYER_STAND_HALF_HEIGHT);
+    const centerY =
+      spawn.y + SERVER_PLAYER_STAND_HALF_HEIGHT + SERVER_PLAYER_RADIUS + 0.05;
+    const center = { x: spawn.x, y: centerY, z: spawn.z };
+    body.rigidBody.setTranslation(center, true);
+    body.rigidBody.setNextKinematicTranslation(center);
+    this.physicsWorld.world.propagateModifiedBodyPositionsToColliders();
+
+    return this.getFeetPosition(body);
+  }
+
   removePlayer(sessionId: string): boolean {
     const body = this.players.get(sessionId);
     if (!body) {

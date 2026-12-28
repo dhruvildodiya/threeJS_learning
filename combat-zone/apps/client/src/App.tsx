@@ -60,11 +60,23 @@ export function App() {
         {showArena && (
           <section className="arena-stage" aria-label="3D Arena Viewport">
             <ArenaViewport
+              players={snapshot.room?.players ?? []}
               remotePlayers={snapshot.room?.remotePlayers ?? []}
               localPlayer={snapshot.room?.localPlayer ?? null}
               ownerWeaponState={snapshot.ownerWeaponState}
               localSessionId={snapshot.sessionId}
               isMultiplayerConnected={isConnected}
+              matchState={snapshot.room?.matchState ?? "WAITING"}
+              countdownEndsAtMs={snapshot.room?.countdownEndsAtMs ?? 0}
+              matchEndsAtMs={snapshot.room?.matchEndsAtMs ?? 0}
+              serverTimeMs={snapshot.room?.serverTimeMs ?? 0}
+              matchResult={snapshot.room?.matchResult ?? null}
+              rematchVoteCount={snapshot.room?.rematchVoteCount ?? 0}
+              rematchRequiredVotes={snapshot.room?.rematchRequiredVotes ?? 0}
+              canRematch={snapshot.room?.canRematch ?? false}
+              onRematchVote={(vote) => {
+                client.sendRematchVote(vote);
+              }}
               onMovementInput={(input) => {
                 client.sendMovementInput(input);
               }}
@@ -82,6 +94,15 @@ export function App() {
               }
               registerDamageEventHandler={(handler) =>
                 client.subscribeDamageEvents(handler)
+              }
+              registerEliminationEventHandler={(handler) =>
+                client.subscribeEliminationEvents(handler)
+              }
+              registerRespawnEventHandler={(handler) =>
+                client.subscribeRespawnEvents(handler)
+              }
+              registerHitConfirmEventHandler={(handler) =>
+                client.subscribeHitConfirmEvents(handler)
               }
             />
           </section>
@@ -149,15 +170,15 @@ export function App() {
             </section>
 
             <section className="panel">
-              <h2>Room State</h2>
+              <h2>Lobby State</h2>
               <dl className="details">
                 <div>
                   <dt>Room ID</dt>
                   <dd>{snapshot.room?.roomId ?? "—"}</dd>
                 </div>
                 <div>
-                  <dt>Your Session ID</dt>
-                  <dd>{snapshot.sessionId ?? "—"}</dd>
+                  <dt>Match State</dt>
+                  <dd>{snapshot.room?.matchState ?? "—"}</dd>
                 </div>
                 <div>
                   <dt>Connected Players</dt>
@@ -168,29 +189,83 @@ export function App() {
                   </dd>
                 </div>
                 <div>
+                  <dt>Lobby Status</dt>
+                  <dd>
+                    {!snapshot.room
+                      ? "—"
+                      : snapshot.room.canStartMatch
+                        ? "Ready to start"
+                        : "Waiting for players"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Your Session ID</dt>
+                  <dd>{snapshot.sessionId ?? "—"}</dd>
+                </div>
+                <div>
                   <dt>Last Event</dt>
                   <dd>{snapshot.lastEvent ?? "—"}</dd>
                 </div>
               </dl>
 
+              {isConnected &&
+                snapshot.room &&
+                snapshot.room.matchState === "WAITING" && (
+                  <div className="lobby-ready-controls">
+                    <button
+                      type="button"
+                      className={
+                        snapshot.room.localPlayer?.isReady
+                          ? "secondary"
+                          : undefined
+                      }
+                      onClick={() =>
+                        client.sendReadyState(
+                          !(snapshot.room?.localPlayer?.isReady ?? false)
+                        )
+                      }
+                    >
+                      {snapshot.room.localPlayer?.isReady
+                        ? "Cancel Ready"
+                        : "Ready"}
+                    </button>
+                    <span
+                      className={
+                        snapshot.room.canStartMatch
+                          ? "badge badge-connected"
+                          : "badge badge-disconnected"
+                      }
+                    >
+                      {snapshot.room.canStartMatch
+                        ? "Ready to Start"
+                        : `Need ${snapshot.room.minPlayers}+ Ready`}
+                    </span>
+                  </div>
+                )}
+
               {snapshot.room && snapshot.room.players.length > 0 && (
                 <div className="players-list">
                   <h3>
-                    Players in Room (Remote:{" "}
-                    {snapshot.room.remotePlayers.length})
+                    Players ({snapshot.room.playerCount} /{" "}
+                    {snapshot.room.maxPlayers})
                   </h3>
                   <ul>
                     {snapshot.room.players.map((player) => (
-                      <li key={player.sessionId}>
-                        <span>{player.sessionId}</span>
-                        {player.sessionId === snapshot.sessionId && (
-                          <span className="you-tag">(you)</span>
-                        )}
+                      <li key={player.sessionId} className="lobby-player-item">
                         <span>
-                          {" "}
-                          · {player.health} HP · (
-                          {player.positionX.toFixed(0)},{" "}
-                          {player.positionZ.toFixed(0)})
+                          {player.sessionId}
+                          {player.sessionId === snapshot.sessionId && (
+                            <span className="you-tag">(you)</span>
+                          )}
+                        </span>
+                        <span
+                          className={
+                            player.isReady
+                              ? "ready-pill ready-pill-yes"
+                              : "ready-pill ready-pill-no"
+                          }
+                        >
+                          {player.isReady ? "Ready" : "Not Ready"}
                         </span>
                       </li>
                     ))}

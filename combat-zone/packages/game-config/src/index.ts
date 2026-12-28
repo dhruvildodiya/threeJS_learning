@@ -1,13 +1,23 @@
 export interface GameConfig {
+  readonly minPlayersToStart: number;
   readonly maxPlayersPerRoom: number;
+  readonly matchCountdownSeconds: number;
   readonly matchDurationSeconds: number;
+  readonly matchScoreLimit: number;
+  readonly matchLowTimeWarningSeconds: number;
+  readonly matchCriticalTimeWarningSeconds: number;
   readonly startingHealth: number;
   readonly respawnDelaySeconds: number;
 }
 
 export const GAME_CONFIG: GameConfig = {
+  minPlayersToStart: 2,
   maxPlayersPerRoom: 4,
+  matchCountdownSeconds: 5,
   matchDurationSeconds: 300,
+  matchScoreLimit: 20,
+  matchLowTimeWarningSeconds: 30,
+  matchCriticalTimeWarningSeconds: 10,
   startingHealth: 100,
   respawnDelaySeconds: 3,
 } as const;

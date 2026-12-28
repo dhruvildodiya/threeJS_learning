@@ -1,9 +1,14 @@
 import type { WeaponId } from "@combat-zone/game-config";
 import type {
+  MatchResult,
+  MatchState,
   MovementInput,
   OwnerWeaponStateSnapshot,
   PlayerDamagedEvent,
+  PlayerEliminatedEvent,
+  PlayerRespawnedEvent,
   PlayerStateSnapshot,
+  ShotHitConfirmedEvent,
   WeaponFireRequest,
   WeaponShotEvent,
 } from "@combat-zone/shared";
@@ -20,9 +25,23 @@ import {
 import type { PlayerTelemetry } from "../player/PlayerController";
 import type { PlayerLifecycleSnapshot } from "../player/PlayerLifecycle";
 import type { PredictionDiagnostics } from "../player/PredictionReconciler";
+import {
+  CombatEventTracker,
+  computeDamageIndicatorAngle,
+} from "../players/combatEventUtils";
 import type { RemoteInterpolationDiagnostics } from "../players/RemotePlayerManager";
+import {
+  addKillFeedEntry,
+  formatPlayerName,
+  pruneKillFeedEntries,
+  sortScoreboardPlayers,
+  type KillFeedEntry,
+} from "../players/scoreboardUtils";
+import { shouldShowMatchResults } from "../players/matchResultsUtils";
 import type { TargetAimInfo } from "../targets/TrainingTargetManager";
 import type { WeaponManagerSnapshot } from "../weapons/WeaponManager";
+import { MatchResultsScreen } from "./MatchResultsScreen";
+import { MatchTimerHud } from "./MatchTimerHud";
 
 const PRESETS: readonly { id: CameraPreset; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -32,11 +51,21 @@ const PRESETS: readonly { id: CameraPreset; label: string }[] = [
 ];
 
 export interface ArenaViewportProps {
+  players?: readonly PlayerStateSnapshot[];
   remotePlayers?: readonly PlayerStateSnapshot[];
   localPlayer?: PlayerStateSnapshot | null;
   ownerWeaponState?: OwnerWeaponStateSnapshot | null;
   localSessionId?: string | null;
   isMultiplayerConnected?: boolean;
+  matchState?: MatchState;
+  countdownEndsAtMs?: number;
+  matchEndsAtMs?: number;
+  serverTimeMs?: number;
+  matchResult?: MatchResult | null;
+  rematchVoteCount?: number;
+  rematchRequiredVotes?: number;
+  canRematch?: boolean;
+  onRematchVote?: (vote: boolean) => void;
   onMovementInput?: (input: MovementInput) => void;
   onWeaponSwitchRequest?: (weaponId: WeaponId) => void;
   onWeaponReloadRequest?: () => void;
@@ -47,20 +76,42 @@ export interface ArenaViewportProps {
   registerDamageEventHandler?: (
     handler: (event: PlayerDamagedEvent) => void
   ) => () => void;
+  registerEliminationEventHandler?: (
+    handler: (event: PlayerEliminatedEvent) => void
+  ) => () => void;
+  registerRespawnEventHandler?: (
+    handler: (event: PlayerRespawnedEvent) => void
+  ) => () => void;
+  registerHitConfirmEventHandler?: (
+    handler: (event: ShotHitConfirmedEvent) => void
+  ) => () => void;
 }
 
 export function ArenaViewport({
+  players = [],
   remotePlayers = [],
   localPlayer = null,
   ownerWeaponState = null,
   localSessionId = null,
   isMultiplayerConnected = false,
+  matchState = "WAITING",
+  countdownEndsAtMs = 0,
+  matchEndsAtMs = 0,
+  serverTimeMs = 0,
+  matchResult = null,
+  rematchVoteCount = 0,
+  rematchRequiredVotes = 0,
+  canRematch = false,
+  onRematchVote,
   onMovementInput,
   onWeaponSwitchRequest,
   onWeaponReloadRequest,
   onWeaponFireRequest,
   registerShotEventHandler,
   registerDamageEventHandler,
+  registerEliminationEventHandler,
+  registerRespawnEventHandler,
+  registerHitConfirmEventHandler,
 }: ArenaViewportProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
@@ -82,6 +133,7 @@ export function ArenaViewport({
     null
   );
   const [hitMarkerActive, setHitMarkerActive] = useState(false);
+  const [killMarkerActive, setKillMarkerActive] = useState(false);
   const [isAiming, setIsAiming] = useState(false);
   const [isSniperScope, setIsSniperScope] = useState(false);
   const [aimedTarget, setAimedTarget] = useState<TargetAimInfo | null>(null);
@@ -93,8 +145,33 @@ export function ArenaViewport({
   const [remoteDiag, setRemoteDiag] =
     useState<RemoteInterpolationDiagnostics | null>(null);
   const [damageFlashActive, setDamageFlashActive] = useState(false);
+  const [damageIndicatorAngle, setDamageIndicatorAngle] = useState<
+    number | null
+  >(null);
+  const [mpRespawnRemaining, setMpRespawnRemaining] = useState(0);
+  const [countdownDisplay, setCountdownDisplay] = useState<number | null>(null);
+  const [matchBanner, setMatchBanner] = useState<
+    "GO!" | "Countdown cancelled" | "TIME UP" | "SCORE LIMIT REACHED" | null
+  >(null);
+  const [killFeed, setKillFeed] = useState<KillFeedEntry[]>([]);
+  const [isScoreboardOpen, setIsScoreboardOpen] = useState(false);
+  const showMatchResults = shouldShowMatchResults(
+    isMultiplayerConnected,
+    matchState,
+    matchResult
+  );
   const hitTimerRef = useRef<number | null>(null);
+  const killTimerRef = useRef<number | null>(null);
   const damageTimerRef = useRef<number | null>(null);
+  const bannerTimerRef = useRef<number | null>(null);
+  const prevMatchStateRef = useRef<MatchState>(matchState);
+  const matchStateRef = useRef<MatchState>(matchState);
+  matchStateRef.current = matchState;
+  const uiEventTrackerRef = useRef(new CombatEventTracker());
+  const localSessionIdRef = useRef(localSessionId);
+  localSessionIdRef.current = localSessionId;
+  const localPlayerRef = useRef(localPlayer);
+  localPlayerRef.current = localPlayer;
   const [envStatus, setEnvStatus] = useState<EnvironmentStatus>({
     source: "loading",
     modelUrl: DEFAULT_ARENA_MODEL_URL,
@@ -152,9 +229,17 @@ export function ArenaViewport({
         window.clearTimeout(hitTimerRef.current);
         hitTimerRef.current = null;
       }
+      if (killTimerRef.current !== null) {
+        window.clearTimeout(killTimerRef.current);
+        killTimerRef.current = null;
+      }
       if (damageTimerRef.current !== null) {
         window.clearTimeout(damageTimerRef.current);
         damageTimerRef.current = null;
+      }
+      if (bannerTimerRef.current !== null) {
+        window.clearTimeout(bannerTimerRef.current);
+        bannerTimerRef.current = null;
       }
       engine.dispose();
       engineRef.current = null;
@@ -168,9 +253,106 @@ export function ArenaViewport({
   useEffect(() => {
     engineRef.current?.syncLocalPlayerState(
       localPlayer,
-      isMultiplayerConnected
+      isMultiplayerConnected,
+      matchState
     );
-  }, [localPlayer, isMultiplayerConnected]);
+  }, [localPlayer, isMultiplayerConnected, matchState]);
+
+  useEffect(() => {
+    const prev = prevMatchStateRef.current;
+    prevMatchStateRef.current = matchState;
+
+    if (!isMultiplayerConnected) {
+      setCountdownDisplay(null);
+      setMatchBanner(null);
+      return;
+    }
+
+    if (prev === "COUNTDOWN" && matchState === "IN_PROGRESS") {
+      uiEventTrackerRef.current.reset();
+      setMatchBanner("GO!");
+      if (bannerTimerRef.current !== null) {
+        window.clearTimeout(bannerTimerRef.current);
+      }
+      bannerTimerRef.current = window.setTimeout(() => {
+        setMatchBanner(null);
+        bannerTimerRef.current = null;
+      }, 1100);
+    } else if (prev === "COUNTDOWN" && matchState === "WAITING") {
+      setMatchBanner("Countdown cancelled");
+      if (bannerTimerRef.current !== null) {
+        window.clearTimeout(bannerTimerRef.current);
+      }
+      bannerTimerRef.current = window.setTimeout(() => {
+        setMatchBanner(null);
+        bannerTimerRef.current = null;
+      }, 1800);
+    } else if (prev === "IN_PROGRESS" && matchState === "FINISHED") {
+      if (matchResult !== null) {
+        if (bannerTimerRef.current !== null) {
+          window.clearTimeout(bannerTimerRef.current);
+          bannerTimerRef.current = null;
+        }
+        setMatchBanner(null);
+      } else {
+        setMatchBanner("TIME UP");
+        if (bannerTimerRef.current !== null) {
+          window.clearTimeout(bannerTimerRef.current);
+        }
+        bannerTimerRef.current = window.setTimeout(() => {
+          setMatchBanner(null);
+          bannerTimerRef.current = null;
+        }, 2400);
+      }
+    } else if (prev === "FINISHED" && matchState === "WAITING") {
+      if (bannerTimerRef.current !== null) {
+        window.clearTimeout(bannerTimerRef.current);
+        bannerTimerRef.current = null;
+      }
+      setMatchBanner(null);
+      setKillFeed([]);
+      setDamageFlashActive(false);
+      setDamageIndicatorAngle(null);
+      setHitMarkerActive(false);
+      setKillMarkerActive(false);
+      setMpRespawnRemaining(0);
+      setIsScoreboardOpen(false);
+      uiEventTrackerRef.current.reset();
+    } else if (matchState === "FINISHED" && matchResult !== null) {
+      if (bannerTimerRef.current !== null) {
+        window.clearTimeout(bannerTimerRef.current);
+        bannerTimerRef.current = null;
+      }
+      setMatchBanner(null);
+    }
+  }, [isMultiplayerConnected, matchState, matchResult]);
+
+  useEffect(() => {
+    if (!showMatchResults) {
+      return;
+    }
+    setIsScoreboardOpen(false);
+    if (document.pointerLockElement) {
+      document.exitPointerLock();
+    }
+  }, [showMatchResults]);
+
+  useEffect(() => {
+    if (!isMultiplayerConnected || matchState !== "COUNTDOWN" || countdownEndsAtMs <= 0) {
+      setCountdownDisplay(null);
+      return;
+    }
+
+    const tick = () => {
+      const remainingMs = Math.max(0, countdownEndsAtMs - Date.now());
+      const seconds = Math.ceil(remainingMs / 1000);
+      setCountdownDisplay(seconds > 0 ? Math.min(5, seconds) : 1);
+    };
+
+    tick();
+    const timer = window.setInterval(tick, 100);
+    return () => window.clearInterval(timer);
+  }, [isMultiplayerConnected, matchState, countdownEndsAtMs]);
 
   useEffect(() => {
     engineRef.current?.syncOwnerWeaponState(
@@ -192,17 +374,195 @@ export function ArenaViewport({
     if (!registerDamageEventHandler) {
       return;
     }
-    return registerDamageEventHandler(() => {
+    return registerDamageEventHandler((event) => {
+      if (matchStateRef.current !== "IN_PROGRESS") {
+        return;
+      }
+      const lp = localPlayerRef.current;
+      const isLocalAlive = lp ? lp.isAlive : true;
+      if (!uiEventTrackerRef.current.shouldProcessDamage(event, isLocalAlive)) {
+        return;
+      }
       setDamageFlashActive(true);
+      if (
+        lp &&
+        event.sourceX !== undefined &&
+        event.sourceZ !== undefined
+      ) {
+        setDamageIndicatorAngle(
+          computeDamageIndicatorAngle(
+            event.sourceX,
+            event.sourceZ,
+            lp.positionX,
+            lp.positionZ,
+            lp.yaw
+          )
+        );
+      } else {
+        setDamageIndicatorAngle(null);
+      }
       if (damageTimerRef.current !== null) {
         window.clearTimeout(damageTimerRef.current);
       }
       damageTimerRef.current = window.setTimeout(() => {
         setDamageFlashActive(false);
+        setDamageIndicatorAngle(null);
         damageTimerRef.current = null;
-      }, 180);
+      }, 220);
     });
   }, [registerDamageEventHandler]);
+
+  useEffect(() => {
+    if (!registerHitConfirmEventHandler) {
+      return;
+    }
+    return registerHitConfirmEventHandler((event) => {
+      if (matchStateRef.current !== "IN_PROGRESS") {
+        return;
+      }
+      if (!uiEventTrackerRef.current.shouldProcessHitConfirm(event)) {
+        return;
+      }
+      if (event.eliminated) {
+        setKillMarkerActive(true);
+        if (killTimerRef.current !== null) {
+          window.clearTimeout(killTimerRef.current);
+        }
+        killTimerRef.current = window.setTimeout(() => {
+          setKillMarkerActive(false);
+          killTimerRef.current = null;
+        }, 220);
+      } else {
+        setHitMarkerActive(true);
+        if (hitTimerRef.current !== null) {
+          window.clearTimeout(hitTimerRef.current);
+        }
+        hitTimerRef.current = window.setTimeout(() => {
+          setHitMarkerActive(false);
+          hitTimerRef.current = null;
+        }, 120);
+      }
+    });
+  }, [registerHitConfirmEventHandler]);
+
+  useEffect(() => {
+    if (!registerEliminationEventHandler) {
+      return;
+    }
+    return registerEliminationEventHandler((event) => {
+      if (matchStateRef.current !== "IN_PROGRESS") {
+        return;
+      }
+      const nowMs = Date.now();
+      setKillFeed((prev) => addKillFeedEntry(prev, event, nowMs));
+      if (
+        localSessionIdRef.current &&
+        event.eliminatedSessionId === localSessionIdRef.current
+      ) {
+        setMpRespawnRemaining(event.respawnDelaySeconds ?? 3);
+      }
+    });
+  }, [registerEliminationEventHandler]);
+
+  useEffect(() => {
+    if (killFeed.length === 0) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setKillFeed((prev) => pruneKillFeedEntries(prev, Date.now()));
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [killFeed.length > 0]);
+
+  useEffect(() => {
+    if (!isMultiplayerConnected) {
+      setKillFeed([]);
+      setIsScoreboardOpen(false);
+      setDamageFlashActive(false);
+      setDamageIndicatorAngle(null);
+      setHitMarkerActive(false);
+      setKillMarkerActive(false);
+      setMpRespawnRemaining(0);
+      uiEventTrackerRef.current.reset();
+      return;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "Tab") {
+        return;
+      }
+      if (showMatchResults) {
+        return;
+      }
+      if (
+        event.target instanceof HTMLInputElement ||
+        event.target instanceof HTMLTextAreaElement ||
+        event.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setIsScoreboardOpen(true);
+    };
+
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (event.code !== "Tab") {
+        return;
+      }
+      if (
+        !(
+          event.target instanceof HTMLInputElement ||
+          event.target instanceof HTMLTextAreaElement ||
+          event.target instanceof HTMLSelectElement
+        )
+      ) {
+        event.preventDefault();
+      }
+      setIsScoreboardOpen(false);
+    };
+
+    const handleBlur = () => {
+      setIsScoreboardOpen(false);
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("blur", handleBlur);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("blur", handleBlur);
+    };
+  }, [isMultiplayerConnected, showMatchResults]);
+
+  useEffect(() => {
+    if (!registerRespawnEventHandler) {
+      return;
+    }
+    return registerRespawnEventHandler((event) => {
+      if (
+        localSessionIdRef.current &&
+        event.sessionId === localSessionIdRef.current
+      ) {
+        setMpRespawnRemaining(0);
+        setDamageFlashActive(false);
+        setDamageIndicatorAngle(null);
+        setHitMarkerActive(false);
+        setKillMarkerActive(false);
+        uiEventTrackerRef.current.reset();
+      }
+    });
+  }, [registerRespawnEventHandler]);
+
+  useEffect(() => {
+    if (mpRespawnRemaining <= 0) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setMpRespawnRemaining((prev) => Math.max(0, prev - 0.1));
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [mpRespawnRemaining > 0]);
 
   const handleModeChange = (mode: CameraMode) => {
     setCameraMode(mode);
@@ -225,19 +585,145 @@ export function ArenaViewport({
         ref={canvasRef}
         className="arena-canvas"
         onClick={() => {
-          if (cameraMode === "fps") {
+          if (cameraMode === "fps" && !showMatchResults) {
             engineRef.current?.requestPointerLock();
           }
         }}
       />
 
-      {cameraMode === "fps" && isPointerLocked && isSniperScope && (
+      {!showMatchResults && cameraMode === "fps" && isPointerLocked && isSniperScope && (
         <div className="sniper-scope-overlay" aria-hidden="true">
           <div className="sniper-scope-ring" />
           <div className="sniper-scope-h" />
           <div className="sniper-scope-v" />
         </div>
       )}
+
+      {isMultiplayerConnected && (
+        <MatchTimerHud
+          isActive={matchState === "IN_PROGRESS"}
+          matchEndsAtMs={matchEndsAtMs}
+          serverTimeMs={serverTimeMs}
+        />
+      )}
+
+      {isMultiplayerConnected && matchState === "COUNTDOWN" && countdownDisplay !== null && (
+        <div className="match-countdown-overlay" role="status" aria-live="assertive">
+          <div className="match-countdown-label">Match Starting</div>
+          <div className="match-countdown-number">{countdownDisplay}</div>
+        </div>
+      )}
+
+      {!showMatchResults && isMultiplayerConnected && matchBanner && (
+        <div
+          className={
+            matchBanner === "GO!"
+              ? "match-banner match-banner-go"
+              : matchBanner === "TIME UP" ||
+                  matchBanner === "SCORE LIMIT REACHED"
+                ? "match-banner match-banner-timeup"
+                : "match-banner match-banner-cancelled"
+          }
+          role="status"
+          aria-live="polite"
+        >
+          {matchBanner}
+        </div>
+      )}
+
+      {isMultiplayerConnected && killFeed.length > 0 && (
+        <aside className="kill-feed" aria-label="Kill Feed" aria-live="polite">
+          {killFeed.map((entry) => {
+            const isLocalKill =
+              localSessionId !== null &&
+              entry.attackerSessionId === localSessionId;
+            const isLocalDeath =
+              localSessionId !== null &&
+              entry.eliminatedSessionId === localSessionId;
+            const itemClass = isLocalKill
+              ? "kill-feed-item kill-feed-item-local-kill"
+              : isLocalDeath
+                ? "kill-feed-item kill-feed-item-local-death"
+                : "kill-feed-item";
+            return (
+              <div key={entry.id} className={itemClass}>
+                <span className="kill-feed-player">
+                  {formatPlayerName(entry.attackerSessionId)}
+                </span>
+                <span className="kill-feed-weapon">{entry.weaponName}</span>
+                <span className="kill-feed-player">
+                  {formatPlayerName(entry.eliminatedSessionId)}
+                </span>
+              </div>
+            );
+          })}
+        </aside>
+      )}
+
+      {!showMatchResults && isMultiplayerConnected && isScoreboardOpen && (() => {
+        const roster =
+          players.length > 0
+            ? players
+            : localPlayer
+              ? [localPlayer, ...remotePlayers]
+              : remotePlayers;
+        const sorted = sortScoreboardPlayers(roster);
+        return (
+          <div className="scoreboard-overlay" role="dialog" aria-label="Scoreboard">
+            <div className="scoreboard-panel">
+              <div className="scoreboard-header">
+                <span className="scoreboard-title">Neon Outpost · FFA</span>
+                <span className="scoreboard-subtitle">Hold Tab</span>
+              </div>
+              <table className="scoreboard-table">
+                <thead>
+                  <tr>
+                    <th>Player</th>
+                    <th className="num">Kills</th>
+                    <th className="num">Deaths</th>
+                    <th className="num">Score</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sorted.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="scoreboard-empty">
+                        No players connected
+                      </td>
+                    </tr>
+                  ) : (
+                    sorted.map((player) => {
+                      const isLocal =
+                        localSessionId !== null &&
+                        player.sessionId === localSessionId;
+                      return (
+                        <tr
+                          key={player.sessionId}
+                          className={
+                            isLocal ? "scoreboard-row-local" : undefined
+                          }
+                        >
+                          <td className="scoreboard-player-cell">
+                            {formatPlayerName(player.sessionId)}
+                            {isLocal && (
+                              <span className="scoreboard-you-badge">YOU</span>
+                            )}
+                          </td>
+                          <td className="num">{player.kills}</td>
+                          <td className="num">{player.deaths}</td>
+                          <td className="num scoreboard-score">
+                            {player.score}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
 
       {cameraMode === "fps" && damageFlashActive && (
         <div
@@ -251,12 +737,28 @@ export function ArenaViewport({
         />
       )}
 
-      {cameraMode === "fps" &&
+      {cameraMode === "fps" && damageIndicatorAngle !== null && (
+        <div
+          className="damage-direction-ring"
+          aria-hidden="true"
+          style={{ transform: `translate(-50%, -50%) rotate(${damageIndicatorAngle}deg)` }}
+        >
+          <div className="damage-direction-arc" />
+        </div>
+      )}
+
+      {!showMatchResults &&
+        cameraMode === "fps" &&
         isMultiplayerConnected &&
         localPlayer &&
         !localPlayer.isAlive && (
           <div className="death-overlay" role="status" aria-live="polite">
             <h2>ELIMINATED</h2>
+            {mpRespawnRemaining > 0 && (
+              <p>
+                Respawning in {Math.ceil(mpRespawnRemaining * 10) / 10}s...
+              </p>
+            )}
           </div>
         )}
 
@@ -295,20 +797,35 @@ export function ArenaViewport({
         </div>
       )}
 
-      {cameraMode === "fps" &&
+      {!showMatchResults &&
+        cameraMode === "fps" &&
         isPointerLocked &&
-        lifecycle?.state === "ALIVE" && (
+        (isMultiplayerConnected ? localPlayer?.isAlive : lifecycle?.state === "ALIVE") && (
           <div
             className={
-              hitMarkerActive
-                ? "crosshair crosshair-hit"
-                : isAiming
-                  ? "crosshair crosshair-ads"
-                  : "crosshair"
+              killMarkerActive
+                ? "crosshair crosshair-kill"
+                : hitMarkerActive
+                  ? "crosshair crosshair-hit"
+                  : isAiming
+                    ? "crosshair crosshair-ads"
+                    : "crosshair"
             }
             aria-hidden="true"
           />
         )}
+
+      {showMatchResults && matchResult && (
+        <MatchResultsScreen
+          matchResult={matchResult}
+          localSessionId={localSessionId}
+          rematchVoteCount={rematchVoteCount}
+          rematchRequiredVotes={rematchRequiredVotes}
+          canRematch={canRematch}
+          localHasVotedRematch={localPlayer?.rematchVote ?? false}
+          onRematchVote={onRematchVote}
+        />
+      )}
 
       <div className="viewport-hud">
         <div className="env-status">
@@ -459,7 +976,7 @@ export function ArenaViewport({
             )}
 
             <p className="controls-hint">
-              WASD: Move · Shift: Sprint · Ctrl: Crouch · Space: Jump · LMB: Fire · RMB: Scope/ADS · R: Reload · 1-6: Weapon · Esc: Unlock
+              WASD: Move · Shift: Sprint · Ctrl: Crouch · Space: Jump · LMB: Fire · RMB: Scope/ADS · R: Reload · 1-6: Weapon · Tab: Scoreboard · Esc: Unlock
             </p>
           </div>
         )}

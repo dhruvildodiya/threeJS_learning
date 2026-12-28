@@ -3,9 +3,15 @@ import { GAME_CONFIG } from "@combat-zone/game-config";
 import {
   GAME_ROOM_NAME,
   MOVEMENT_INPUT_MESSAGE,
+  MatchResultSchema,
+  MatchStateSchema,
   OWNER_WEAPON_STATE_MESSAGE,
   PLAYER_DAMAGED_MESSAGE,
   PLAYER_ELIMINATED_MESSAGE,
+  PLAYER_READY_MESSAGE,
+  PLAYER_RESPAWNED_MESSAGE,
+  REMATCH_VOTE_MESSAGE,
+  SHOT_HIT_CONFIRMED_MESSAGE,
   WEAPON_FIRE_MESSAGE,
   WEAPON_RELOAD_MESSAGE,
   WEAPON_SHOT_EVENT_MESSAGE,
@@ -16,8 +22,10 @@ import {
   type OwnerWeaponStateSnapshot,
   type PlayerDamagedEvent,
   type PlayerEliminatedEvent,
+  type PlayerRespawnedEvent,
   type PlayerStateSnapshot,
   type RoomSummary,
+  type ShotHitConfirmedEvent,
   type WeaponFireRequest,
   type WeaponIdContract,
   type WeaponShotEvent,
@@ -44,6 +52,11 @@ interface SyncedPlayerState {
   lastProcessedInputSequence: number;
   equippedWeaponId: string;
   isReloading: boolean;
+  kills: number;
+  deaths: number;
+  score: number;
+  isReady: boolean;
+  rematchVote: boolean;
 }
 
 interface SyncedRoomState {
@@ -51,7 +64,20 @@ interface SyncedRoomState {
     size: number;
     forEach: (callback: (player: SyncedPlayerState, key: string) => void) => void;
   };
+  minPlayers: number;
   maxPlayers: number;
+  matchId: number;
+  matchState: string;
+  canStartMatch: boolean;
+  countdownEndsAtMs: number;
+  matchEndsAtMs: number;
+  serverTimeMs: number;
+  matchEndReason: string;
+  matchOutcome: string;
+  matchResultJson: string;
+  rematchVoteCount: number;
+  rematchRequiredVotes: number;
+  canRematch: boolean;
 }
 
 export interface GameClientSnapshot {
@@ -67,6 +93,8 @@ type SnapshotListener = (snapshot: GameClientSnapshot) => void;
 type ShotEventListener = (event: WeaponShotEvent) => void;
 type DamageEventListener = (event: PlayerDamagedEvent) => void;
 type EliminationEventListener = (event: PlayerEliminatedEvent) => void;
+type RespawnEventListener = (event: PlayerRespawnedEvent) => void;
+type HitConfirmEventListener = (event: ShotHitConfirmedEvent) => void;
 
 const DEFAULT_SERVER_URL =
   import.meta.env?.VITE_SERVER_URL ?? "ws://localhost:2567";
@@ -81,6 +109,8 @@ export class GameClient {
   private shotListeners = new Set<ShotEventListener>();
   private damageListeners = new Set<DamageEventListener>();
   private eliminationListeners = new Set<EliminationEventListener>();
+  private respawnListeners = new Set<RespawnEventListener>();
+  private hitConfirmListeners = new Set<HitConfirmEventListener>();
   private snapshot: GameClientSnapshot = {
     status: "disconnected",
     sessionId: null,
@@ -120,6 +150,20 @@ export class GameClient {
     this.eliminationListeners.add(listener);
     return () => {
       this.eliminationListeners.delete(listener);
+    };
+  }
+
+  subscribeRespawnEvents(listener: RespawnEventListener): () => void {
+    this.respawnListeners.add(listener);
+    return () => {
+      this.respawnListeners.delete(listener);
+    };
+  }
+
+  subscribeHitConfirmEvents(listener: HitConfirmEventListener): () => void {
+    this.hitConfirmListeners.add(listener);
+    return () => {
+      this.hitConfirmListeners.delete(listener);
     };
   }
 
@@ -193,10 +237,15 @@ export class GameClient {
     this.shotListeners.clear();
     this.damageListeners.clear();
     this.eliminationListeners.clear();
+    this.respawnListeners.clear();
+    this.hitConfirmListeners.clear();
   }
 
   sendMovementInput(input: MovementInput): boolean {
     if (!this.room || this.snapshot.status !== "connected") {
+      return false;
+    }
+    if (this.snapshot.room?.matchState !== "IN_PROGRESS") {
       return false;
     }
     if (this.snapshot.room?.localPlayer?.isAlive === false) {
@@ -210,6 +259,9 @@ export class GameClient {
     if (!this.room || this.snapshot.status !== "connected") {
       return false;
     }
+    if (this.snapshot.room?.matchState !== "IN_PROGRESS") {
+      return false;
+    }
     if (this.snapshot.room?.localPlayer?.isAlive === false) {
       return false;
     }
@@ -219,6 +271,9 @@ export class GameClient {
 
   sendWeaponReload(): boolean {
     if (!this.room || this.snapshot.status !== "connected") {
+      return false;
+    }
+    if (this.snapshot.room?.matchState !== "IN_PROGRESS") {
       return false;
     }
     if (this.snapshot.room?.localPlayer?.isAlive === false) {
@@ -232,10 +287,35 @@ export class GameClient {
     if (!this.room || this.snapshot.status !== "connected") {
       return false;
     }
+    if (this.snapshot.room?.matchState !== "IN_PROGRESS") {
+      return false;
+    }
     if (this.snapshot.room?.localPlayer?.isAlive === false) {
       return false;
     }
     this.room.send(WEAPON_FIRE_MESSAGE, request);
+    return true;
+  }
+
+  sendReadyState(isReady: boolean): boolean {
+    if (!this.room || this.snapshot.status !== "connected") {
+      return false;
+    }
+    if (this.snapshot.room?.matchState !== "WAITING") {
+      return false;
+    }
+    this.room.send(PLAYER_READY_MESSAGE, { isReady });
+    return true;
+  }
+
+  sendRematchVote(vote: boolean): boolean {
+    if (!this.room || this.snapshot.status !== "connected") {
+      return false;
+    }
+    if (this.snapshot.room?.matchState !== "FINISHED") {
+      return false;
+    }
+    this.room.send(REMATCH_VOTE_MESSAGE, { vote });
     return true;
   }
 
@@ -328,6 +408,11 @@ export class GameClient {
           lastProcessedInputSequence: player.lastProcessedInputSequence,
           equippedWeaponId: player.equippedWeaponId,
           isReloading: player.isReloading,
+          kills: player.kills ?? 0,
+          deaths: player.deaths ?? 0,
+          score: player.score ?? 0,
+          isReady: player.isReady ?? false,
+          rematchVote: player.rematchVote ?? false,
         };
         players.push(snapshot);
         currentIds.add(player.sessionId);
@@ -352,13 +437,42 @@ export class GameClient {
       }
       this.knownPlayerIds = currentIds;
 
+      const parsedMatchState = MatchStateSchema.safeParse(state.matchState);
+      const matchState = parsedMatchState.success
+        ? parsedMatchState.data
+        : "WAITING";
+
+      let matchResult = null;
+      if (state.matchResultJson) {
+        try {
+          const parsedJson: unknown = JSON.parse(state.matchResultJson);
+          const validated = MatchResultSchema.safeParse(parsedJson);
+          if (validated.success) {
+            matchResult = validated.data;
+          }
+        } catch {
+          matchResult = null;
+        }
+      }
+
       this.updateSnapshot({
         status: "connected",
         sessionId: room.sessionId,
         room: {
           roomId: room.roomId,
           playerCount: players.length,
+          minPlayers: state.minPlayers || GAME_CONFIG.minPlayersToStart,
           maxPlayers: state.maxPlayers || GAME_CONFIG.maxPlayersPerRoom,
+          matchId: state.matchId ?? 0,
+          matchState,
+          canStartMatch: Boolean(state.canStartMatch),
+          countdownEndsAtMs: state.countdownEndsAtMs ?? 0,
+          matchEndsAtMs: state.matchEndsAtMs ?? 0,
+          serverTimeMs: state.serverTimeMs ?? 0,
+          matchResult,
+          rematchVoteCount: state.rematchVoteCount ?? 0,
+          rematchRequiredVotes: state.rematchRequiredVotes ?? players.length,
+          canRematch: Boolean(state.canRematch),
           localPlayer,
           remotePlayers,
           players,
@@ -374,7 +488,18 @@ export class GameClient {
       room: {
         roomId: room.roomId,
         playerCount: 0,
+        minPlayers: GAME_CONFIG.minPlayersToStart,
         maxPlayers: GAME_CONFIG.maxPlayersPerRoom,
+        matchId: 0,
+        matchState: "WAITING",
+        canStartMatch: false,
+        countdownEndsAtMs: 0,
+        matchEndsAtMs: 0,
+        serverTimeMs: 0,
+        matchResult: null,
+        rematchVoteCount: 0,
+        rematchRequiredVotes: 0,
+        canRematch: false,
         localPlayer: null,
         remotePlayers: [],
         players: [],
@@ -417,6 +542,25 @@ export class GameClient {
           return;
         }
         for (const listener of this.eliminationListeners) {
+          listener(event);
+        }
+      }
+    );
+    room.onMessage(PLAYER_RESPAWNED_MESSAGE, (event: PlayerRespawnedEvent) => {
+      if (this.room !== room) {
+        return;
+      }
+      for (const listener of this.respawnListeners) {
+        listener(event);
+      }
+    });
+    room.onMessage(
+      SHOT_HIT_CONFIRMED_MESSAGE,
+      (event: ShotHitConfirmedEvent) => {
+        if (this.room !== room) {
+          return;
+        }
+        for (const listener of this.hitConfirmListeners) {
           listener(event);
         }
       }

@@ -1,3 +1,5 @@
+import type { MatchResult, MatchState } from "./matchState.js";
+
 export const GAME_ROOM_NAME = "game_room" as const;
 
 export type ConnectionStatus =
@@ -27,16 +29,55 @@ export interface PlayerStateSnapshot {
   readonly lastProcessedInputSequence: number;
   readonly equippedWeaponId: string;
   readonly isReloading: boolean;
+  readonly kills: number;
+  readonly deaths: number;
+  readonly score: number;
+  readonly isReady: boolean;
+  readonly rematchVote: boolean;
 }
 
 export interface RoomSummary {
   readonly roomId: string;
   readonly playerCount: number;
+  readonly minPlayers: number;
   readonly maxPlayers: number;
+  readonly matchId: number;
+  readonly matchState: MatchState;
+  readonly canStartMatch: boolean;
+  readonly countdownEndsAtMs: number;
+  readonly matchEndsAtMs: number;
+  readonly serverTimeMs: number;
+  readonly matchResult: MatchResult | null;
+  readonly rematchVoteCount: number;
+  readonly rematchRequiredVotes: number;
+  readonly canRematch: boolean;
   readonly localPlayer: PlayerStateSnapshot | null;
   readonly remotePlayers: readonly PlayerStateSnapshot[];
   readonly players: readonly PlayerStateSnapshot[];
 }
+
+export {
+  ALLOWED_MATCH_TRANSITIONS,
+  MATCH_END_REASONS,
+  MATCH_OUTCOMES,
+  MATCH_STATES,
+  MatchEndReasonSchema,
+  MatchOutcomeSchema,
+  MatchResultPlayerStatSchema,
+  MatchResultSchema,
+  MatchStateSchema,
+  PLAYER_READY_MESSAGE,
+  PlayerReadyRequestSchema,
+  REMATCH_VOTE_MESSAGE,
+  RematchVoteRequestSchema,
+  type MatchEndReason,
+  type MatchOutcome,
+  type MatchResult,
+  type MatchResultPlayerStat,
+  type MatchState,
+  type PlayerReadyRequest,
+  type RematchVoteRequest,
+} from "./matchState.js";
 
 export {
   CAMERA_MAX_PITCH,
@@ -51,6 +92,8 @@ export {
   OWNER_WEAPON_STATE_MESSAGE,
   PLAYER_DAMAGED_MESSAGE,
   PLAYER_ELIMINATED_MESSAGE,
+  PLAYER_RESPAWNED_MESSAGE,
+  SHOT_HIT_CONFIRMED_MESSAGE,
   WEAPON_FIRE_MESSAGE,
   WEAPON_RELOAD_MESSAGE,
   WEAPON_SHOT_EVENT_MESSAGE,
@@ -66,8 +109,10 @@ export {
   type OwnerWeaponStateSnapshot,
   type PlayerDamagedEvent,
   type PlayerEliminatedEvent,
+  type PlayerRespawnedEvent,
   type PlayerShotHitResult,
   type ShotHitBase,
+  type ShotHitConfirmedEvent,
   type ShotHitResult,
   type WeaponFireRequest,
   type WeaponIdContract,

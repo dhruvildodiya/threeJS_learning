@@ -41,7 +41,7 @@ export class RemotePlayer {
       model.rotation.y = Math.PI;
       model.traverse((child) => {
         if (child instanceof THREE.Mesh) {
-          child.castShadow = false;
+          child.castShadow = true;
           child.receiveShadow = true;
           if (Array.isArray(child.material)) {
             child.material = child.material.map((m) =>
@@ -240,13 +240,20 @@ export class RemotePlayer {
 
   private tintMaterial(
     material: THREE.Material,
-    accentColor: number
+    _accentColor: number
   ): THREE.Material {
     const cloned = material.clone();
+    cloned.transparent = false;
+    cloned.opacity = 1;
+    cloned.depthWrite = true;
+    cloned.depthTest = true;
+    cloned.side = THREE.FrontSide;
     if (cloned instanceof THREE.MeshStandardMaterial) {
-      cloned.emissive.setHex(accentColor);
-      cloned.emissiveIntensity = 0.08;
+      cloned.emissive.setHex(0x000000);
+      cloned.emissiveIntensity = 0;
+      cloned.roughness = Math.max(cloned.roughness, 0.45);
     }
+    cloned.needsUpdate = true;
     return cloned;
   }
 
@@ -254,13 +261,13 @@ export class RemotePlayer {
     const group = new THREE.Group();
     const bodyMat = new THREE.MeshStandardMaterial({
       color: 0x334155,
-      roughness: 0.5,
-      metalness: 0.4,
+      roughness: 0.55,
+      metalness: 0.35,
     });
     const accentMat = new THREE.MeshStandardMaterial({
       color: accentColor,
-      emissive: accentColor,
-      emissiveIntensity: 0.8,
+      roughness: 0.45,
+      metalness: 0.2,
     });
 
     const torso = new THREE.Mesh(

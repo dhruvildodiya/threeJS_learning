@@ -25,6 +25,8 @@ const IMPACT_LIFETIME_SECONDS = 3.5;
 const IMPACT_FADE_SECONDS = 0.6;
 const SPARK_POOL_SIZE = 24;
 const SPARK_LIFETIME_SECONDS = 0.18;
+const MUZZLE_FLASH_POOL_SIZE = 12;
+const MUZZLE_FLASH_LIFETIME_SECONDS = 0.065;
 const TRACER_POOL_SIZE = 32;
 const TRACER_SPEED = 140;
 
@@ -41,11 +43,13 @@ export class WeaponEffectsManager {
 
   private readonly impactPool: PooledImpact[] = [];
   private readonly sparkPool: PooledSpark[] = [];
+  private readonly muzzleFlashPool: PooledSpark[] = [];
   private readonly tracerPool: PooledTracer[] = [];
   private readonly normalTarget = new THREE.Vector3();
 
   private nextImpactIndex = 0;
   private nextSparkIndex = 0;
+  private nextMuzzleFlashIndex = 0;
   private nextTracerIndex = 0;
   private isDisposed = false;
 
@@ -115,6 +119,50 @@ export class WeaponEffectsManager {
         totalDistance: 0,
         traveledDistance: 0,
       });
+    }
+
+    for (let i = 0; i < MUZZLE_FLASH_POOL_SIZE; i++) {
+      const mesh = new THREE.Mesh(this.sparkGeometry, this.tracerMaterial);
+      mesh.visible = false;
+      mesh.name = `RemoteMuzzleFlash_${i}`;
+      this.scene.add(mesh);
+      this.muzzleFlashPool.push({ mesh, remainingSeconds: 0 });
+    }
+  }
+
+  spawnMuzzleFlash(position: THREE.Vector3): void {
+    if (this.isDisposed) {
+      return;
+    }
+
+    const entry = this.muzzleFlashPool[this.nextMuzzleFlashIndex];
+    this.nextMuzzleFlashIndex =
+      (this.nextMuzzleFlashIndex + 1) % MUZZLE_FLASH_POOL_SIZE;
+
+    entry.mesh.position.copy(position);
+    entry.mesh.rotation.set(
+      Math.random() * Math.PI,
+      Math.random() * Math.PI,
+      0
+    );
+    entry.mesh.scale.setScalar(1.35);
+    entry.mesh.visible = true;
+    entry.remainingSeconds = MUZZLE_FLASH_LIFETIME_SECONDS;
+  }
+
+  clearTemporaryEffects(): void {
+    for (const tracer of this.tracerPool) {
+      tracer.mesh.visible = false;
+      tracer.traveledDistance = 0;
+      tracer.totalDistance = 0;
+    }
+    for (const spark of this.sparkPool) {
+      spark.mesh.visible = false;
+      spark.remainingSeconds = 0;
+    }
+    for (const flash of this.muzzleFlashPool) {
+      flash.mesh.visible = false;
+      flash.remainingSeconds = 0;
     }
   }
 
@@ -221,6 +269,21 @@ export class WeaponEffectsManager {
       }
     }
 
+    for (const flash of this.muzzleFlashPool) {
+      if (!flash.mesh.visible) {
+        continue;
+      }
+      flash.remainingSeconds -= deltaSeconds;
+      if (flash.remainingSeconds <= 0) {
+        flash.mesh.visible = false;
+        flash.remainingSeconds = 0;
+      } else {
+        flash.mesh.scale.setScalar(
+          Math.max(0.2, (flash.remainingSeconds / MUZZLE_FLASH_LIFETIME_SECONDS) * 1.35)
+        );
+      }
+    }
+
     for (const entry of this.impactPool) {
       if (!entry.group.visible) {
         continue;
@@ -251,8 +314,12 @@ export class WeaponEffectsManager {
     for (const tracer of this.tracerPool) {
       this.scene.remove(tracer.mesh);
     }
+    for (const flash of this.muzzleFlashPool) {
+      this.scene.remove(flash.mesh);
+    }
     this.impactPool.length = 0;
     this.sparkPool.length = 0;
+    this.muzzleFlashPool.length = 0;
     this.tracerPool.length = 0;
     this.decalCoreGeometry.dispose();
     this.decalCoreMaterial.dispose();

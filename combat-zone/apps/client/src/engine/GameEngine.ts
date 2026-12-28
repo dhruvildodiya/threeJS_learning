@@ -1,5 +1,6 @@
 import { WEAPONS, type WeaponId } from "@combat-zone/game-config";
 import type {
+  MatchState,
   MovementInput,
   OwnerWeaponStateSnapshot,
   PlayerStateSnapshot,
@@ -31,6 +32,7 @@ import {
   PlayerLifecycle,
   type PlayerLifecycleSnapshot,
 } from "../player/PlayerLifecycle";
+import { CombatEventTracker } from "../players/combatEventUtils";
 import {
   RemotePlayerManager,
   type RemoteInterpolationDiagnostics,
@@ -120,23 +122,28 @@ export class GameEngine {
   private readonly weaponAudio = new WeaponAudioManager();
   private readonly playerLifecycle: PlayerLifecycle;
   private readonly predictionReconciler = new PredictionReconciler();
+  private readonly combatEvents = new CombatEventTracker();
   private readonly remotePlayers: RemotePlayerManager;
   private targetManager: TrainingTargetManager | null = null;
   private targetEffects: TargetEffectsManager | null = null;
   private readonly rayDirection = new THREE.Vector3();
   private readonly muzzleOrigin = new THREE.Vector3();
+  private readonly remoteOrigin = new THREE.Vector3();
+  private readonly remoteMuzzlePos = new THREE.Vector3();
   private spawnPoints: SpawnPoint[] = [];
 
   private cameraMode: CameraMode = "fps";
   private animationFrameId: number | null = null;
   private lastFrameTimeMs = 0;
   private lastTelemetryTimeMs = 0;
+  private lastReloadHudTimeMs = 0;
   private lastIsAiming = false;
   private lastIsSniperScope = false;
   private lastAimedTargetKey = "";
   private movementSequence = 0;
   private wasInputActive = false;
   private isMultiplayerConnected = false;
+  private matchState: MatchState = "WAITING";
   private latestLocalServerState: PlayerStateSnapshot | null = null;
   private serverLocalAlive = true;
   private latestOwnerWeaponState: OwnerWeaponStateSnapshot | null = null;
@@ -272,7 +279,11 @@ export class GameEngine {
     }
 
     if (this.isMultiplayerConnected && this.latestLocalServerState) {
-      this.syncLocalPlayerState(this.latestLocalServerState, true);
+      this.syncLocalPlayerState(
+        this.latestLocalServerState,
+        true,
+        this.matchState
+      );
     }
     if (this.isMultiplayerConnected && this.latestOwnerWeaponState) {
       this.syncOwnerWeaponState(this.latestOwnerWeaponState, true);
@@ -316,7 +327,7 @@ export class GameEngine {
       return false;
     }
 
-    if (this.isMultiplayerConnected) {
+    if (this.isMultiplayerConnected && this.matchState === "IN_PROGRESS") {
       if (!this.serverLocalAlive) {
         return false;
       }
@@ -412,18 +423,20 @@ export class GameEngine {
     if (this.isDisposed) {
       return;
     }
-    if (
-      this.localSessionId !== null &&
-      event.shooterSessionId === this.localSessionId
-    ) {
+    if (this.isMultiplayerConnected && this.matchState !== "IN_PROGRESS") {
+      return;
+    }
+    if (!this.combatEvents.shouldProcessShot(event, this.localSessionId)) {
       return;
     }
 
-    const origin = new THREE.Vector3(
-      event.originX,
-      event.originY,
-      event.originZ
+    this.remoteOrigin.set(event.originX, event.originY, event.originZ);
+    this.remoteMuzzlePos.set(
+      event.originX + event.dirX * 0.45,
+      event.originY + event.dirY * 0.45,
+      event.originZ + event.dirZ * 0.45
     );
+    this.weaponEffects.spawnMuzzleFlash(this.remoteMuzzlePos);
 
     if (event.hits.length > 0) {
       for (const hit of event.hits) {
@@ -432,7 +445,7 @@ export class GameEngine {
           y: hit.positionY,
           z: hit.positionZ,
         };
-        this.weaponEffects.spawnTracer(origin, endPoint);
+        this.weaponEffects.spawnTracer(this.remoteOrigin, endPoint);
         if (hit.hitType === "environment") {
           this.weaponEffects.spawnImpact({
             distance: hit.distance,
@@ -460,18 +473,18 @@ export class GameEngine {
     const def = WEAPONS[event.weaponId];
     const maxRange = def ? def.maxRange : 120;
     const localHit = this.physicsWorld.castRayWithNormal(
-      origin,
+      this.remoteOrigin,
       direction,
       maxRange
     );
     const endPoint = localHit
       ? localHit.point
       : {
-          x: origin.x + direction.x * maxRange,
-          y: origin.y + direction.y * maxRange,
-          z: origin.z + direction.z * maxRange,
+          x: this.remoteOrigin.x + direction.x * maxRange,
+          y: this.remoteOrigin.y + direction.y * maxRange,
+          z: this.remoteOrigin.z + direction.z * maxRange,
         };
-    this.weaponEffects.spawnTracer(origin, endPoint);
+    this.weaponEffects.spawnTracer(this.remoteOrigin, endPoint);
     if (localHit) {
       this.weaponEffects.spawnImpact(localHit);
     }
@@ -479,7 +492,8 @@ export class GameEngine {
 
   syncLocalPlayerState(
     localPlayer: PlayerStateSnapshot | null,
-    isConnected: boolean
+    isConnected: boolean,
+    matchState: MatchState = "WAITING"
   ): void {
     if (this.isDisposed) {
       return;
@@ -488,6 +502,7 @@ export class GameEngine {
     if (!isConnected) {
       if (this.isMultiplayerConnected) {
         this.isMultiplayerConnected = false;
+        this.matchState = "WAITING";
         this.latestLocalServerState = null;
         this.serverLocalAlive = true;
         this.latestOwnerWeaponState = null;
@@ -495,6 +510,8 @@ export class GameEngine {
         this.movementSequence = 0;
         this.shotSequence = 0;
         this.lastMultiplayerFireAtMs = Number.NEGATIVE_INFINITY;
+        this.combatEvents.reset();
+        this.weaponEffects.clearTemporaryEffects();
         this.predictionReconciler.reset();
         this.playerController?.clearVisualCorrection();
         this.options.onPredictionDiagnostics?.(null);
@@ -502,20 +519,58 @@ export class GameEngine {
       return;
     }
 
+    const prevMatchState = this.matchState;
     this.isMultiplayerConnected = true;
+    this.matchState = matchState;
     this.latestLocalServerState = localPlayer;
 
     if (!localPlayer || !this.playerController) {
       return;
     }
 
+    if (prevMatchState === "FINISHED" && matchState === "WAITING") {
+      this.predictionReconciler.reset();
+      this.movementSequence = 0;
+      this.shotSequence = 0;
+      this.lastMultiplayerFireAtMs = Number.NEGATIVE_INFINITY;
+      this.weaponAudio.stopReload();
+      this.weaponEffects.clearTemporaryEffects();
+      this.combatEvents.reset();
+      this.playerController.clearVisualCorrection();
+    }
+
+    if (prevMatchState !== "IN_PROGRESS" && matchState === "IN_PROGRESS") {
+      this.predictionReconciler.reset();
+      this.movementSequence = 0;
+      this.shotSequence = 0;
+      this.lastMultiplayerFireAtMs = Number.NEGATIVE_INFINITY;
+      this.weaponEffects.clearTemporaryEffects();
+      this.combatEvents.reset();
+    }
+
+    const wasAlive = this.serverLocalAlive;
     this.serverLocalAlive = localPlayer.isAlive;
-    this.predictionReconciler.reconcile(
-      localPlayer,
-      this.playerController,
-      PHYSICS_FIXED_TIMESTEP
-    );
-    this.playerController.syncCamera();
+    if (wasAlive && !localPlayer.isAlive) {
+      this.weaponAudio.stopReload();
+      this.weaponEffects.clearTemporaryEffects();
+      this.combatEvents.reset();
+    } else if (!wasAlive && localPlayer.isAlive) {
+      this.shotSequence = 0;
+      this.lastMultiplayerFireAtMs = Number.NEGATIVE_INFINITY;
+      this.weaponAudio.stopReload();
+      this.weaponEffects.clearTemporaryEffects();
+      this.combatEvents.reset();
+      this.movementSequence = 0;
+    }
+
+    if (matchState === "IN_PROGRESS") {
+      this.predictionReconciler.reconcile(
+        localPlayer,
+        this.playerController,
+        PHYSICS_FIXED_TIMESTEP
+      );
+      this.playerController.syncCamera();
+    }
   }
 
   respawnAtIndex(index: number): void {
@@ -671,17 +726,21 @@ export class GameEngine {
         }
 
         const weaponInput = this.inputManager.consumeWeaponInput();
-        if (this.isMultiplayerConnected) {
+        if (this.isMultiplayerConnected && this.matchState === "IN_PROGRESS") {
           if (weaponInput.reloadRequested) {
             this.options.onWeaponReloadRequest?.();
           }
           const equippedMp = this.weaponManager.getEquippedWeapon();
           if (equippedMp?.isReloading) {
             this.weaponManager.updateReloadProgressOnly(deltaSeconds);
-            this.options.onWeaponChange?.(this.weaponManager.getSnapshot());
+            if (nowMs - this.lastReloadHudTimeMs >= 66) {
+              this.lastReloadHudTimeMs = nowMs;
+              this.options.onWeaponChange?.(this.weaponManager.getSnapshot());
+            }
           }
         } else {
           if (weaponInput.reloadRequested && this.weaponManager.startReload()) {
+            this.lastReloadHudTimeMs = nowMs;
             this.weaponAudio.playReloadStart();
             this.options.onWeaponChange?.(this.weaponManager.getSnapshot());
           }
@@ -690,8 +749,12 @@ export class GameEngine {
           const equippedBefore = this.weaponManager.getEquippedWeapon();
           if (reloadFinished) {
             this.weaponAudio.playReloadComplete();
-          }
-          if (reloadFinished || equippedBefore?.isReloading) {
+            this.options.onWeaponChange?.(this.weaponManager.getSnapshot());
+          } else if (
+            equippedBefore?.isReloading &&
+            nowMs - this.lastReloadHudTimeMs >= 66
+          ) {
+            this.lastReloadHudTimeMs = nowMs;
             this.options.onWeaponChange?.(this.weaponManager.getSnapshot());
           }
         }
@@ -736,13 +799,15 @@ export class GameEngine {
               nowMs - this.lastMultiplayerFireAtMs >= cooldownMs
             ) {
               this.lastMultiplayerFireAtMs = nowMs;
-              const { yaw, pitch } = this.fpsCamera.getOrientation();
-              this.options.onWeaponFireRequest?.({
-                shotSequence: this.shotSequence++,
-                yaw,
-                pitch,
-                isNewTriggerPress: weaponInput.fireJustPressed,
-              });
+              if (this.matchState === "IN_PROGRESS") {
+                const { yaw, pitch } = this.fpsCamera.getOrientation();
+                this.options.onWeaponFireRequest?.({
+                  shotSequence: this.shotSequence++,
+                  yaw,
+                  pitch,
+                  isNewTriggerPress: weaponInput.fireJustPressed,
+                });
+              }
               firedWeapon = equipped;
             }
           }
@@ -805,7 +870,7 @@ export class GameEngine {
           );
           this.weaponViewModels.triggerFireFeedback(effectiveRecoil);
 
-          if (hitCount > 0) {
+          if (!this.isMultiplayerConnected && hitCount > 0) {
             this.options.onHitFeedback?.(hitCount);
           }
           this.options.onWeaponChange?.(this.weaponManager.getSnapshot());
@@ -829,7 +894,10 @@ export class GameEngine {
 
         this.physicsWorld.step(deltaSeconds, (fixedDt) => {
           controller.fixedUpdate(fixedDt, inputState);
-          if (isInputActive) {
+          if (
+            isInputActive &&
+            (!this.isMultiplayerConnected || this.matchState === "IN_PROGRESS")
+          ) {
             const { yaw, pitch } = camera.getOrientation();
             const movementInput: MovementInput = {
               sequence: this.movementSequence++,

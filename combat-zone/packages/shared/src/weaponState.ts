@@ -9,6 +9,8 @@ export const OWNER_WEAPON_STATE_MESSAGE = "weapon_state" as const;
 export const WEAPON_SHOT_EVENT_MESSAGE = "weapon_shot" as const;
 export const PLAYER_DAMAGED_MESSAGE = "player_damaged" as const;
 export const PLAYER_ELIMINATED_MESSAGE = "player_eliminated" as const;
+export const PLAYER_RESPAWNED_MESSAGE = "player_respawned" as const;
+export const SHOT_HIT_CONFIRMED_MESSAGE = "shot_hit_confirmed" as const;
 
 export const WeaponIdSchema = z.enum([
   "pulse_rifle",
@@ -107,6 +109,15 @@ export interface PlayerDamagedEvent {
   readonly shotSequence: number;
   readonly appliedDamage: number;
   readonly remainingHealth: number;
+  readonly sourceX?: number;
+  readonly sourceZ?: number;
+}
+
+export interface ShotHitConfirmedEvent {
+  readonly weaponId: WeaponIdContract;
+  readonly shotSequence: number;
+  readonly hitCount: number;
+  readonly eliminated: boolean;
 }
 
 export interface PlayerEliminatedEvent {
@@ -114,6 +125,16 @@ export interface PlayerEliminatedEvent {
   readonly eliminatedSessionId: string;
   readonly weaponId: WeaponIdContract;
   readonly shotSequence: number;
+  readonly respawnDelaySeconds?: number;
+}
+
+export interface PlayerRespawnedEvent {
+  readonly sessionId: string;
+  readonly positionX: number;
+  readonly positionY: number;
+  readonly positionZ: number;
+  readonly yaw: number;
+  readonly pitch: number;
 }
 
 export interface OwnerWeaponEntry {
