@@ -110,10 +110,15 @@ export interface PlayerProfile {
   readonly characterId: number;
 }
 
-/** Same machine as the page, so invites also work across a local network. */
+/**
+ * In production the game server also serves the page. In development it runs
+ * next to Vite, on the same machine so invites work across a local network.
+ */
 const DEFAULT_SERVER_URL =
   import.meta.env?.VITE_SERVER_URL ??
-  `ws://${globalThis.location?.hostname || "localhost"}:2567`;
+  (import.meta.env?.PROD
+    ? globalThis.location.origin
+    : `ws://${globalThis.location?.hostname || "localhost"}:2567`);
 
 function describeConnectionError(error: unknown): string {
   const message = error instanceof Error ? error.message : "";
