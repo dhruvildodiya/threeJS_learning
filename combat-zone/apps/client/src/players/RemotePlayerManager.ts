@@ -5,8 +5,20 @@ import { AssetLoader } from "../engine/AssetLoader";
 import { disposeObject3D } from "../engine/disposal";
 import { RemotePlayer } from "./RemotePlayer";
 import { DEFAULT_INTERPOLATION_DELAY_MS } from "./RemoteSnapshotBuffer";
+import { ViewTickClock } from "./ViewTickClock";
+import { WORLD_WEAPON_MODELS } from "../weapons/weaponAppearance";
 
-export const REMOTE_CHARACTER_MODEL_URL = "/models/female/SciFi.gltf";
+export const CHARACTER_MODEL_URLS = [
+  "/models/characters/swat.glb",
+  "/models/characters/scifi.glb",
+  "/models/characters/spacesuit.glb",
+  "/models/characters/punk.glb",
+] as const;
+
+export type FootstepListener = (
+  position: THREE.Vector3,
+  isSprinting: boolean
+) => void;
 
 export interface RemoteInterpolationDiagnostics {
   readonly remoteCount: number;
@@ -31,7 +43,10 @@ export class RemotePlayerManager {
   private readonly players = new Map<string, RemotePlayer>();
   private readonly playerColors = new Map<string, number>();
 
-  private sourceGltf: GLTF | null = null;
+  private characters: (GLTF | null)[] = [];
+  private readonly weaponModels = new Map<string, THREE.Object3D>();
+  private readonly viewClock: ViewTickClock;
+  private onFootstep: FootstepListener | null = null;
   private modelReady = false;
   private abortController: AbortController | null = null;
   private latestRemotePlayers: readonly PlayerStateSnapshot[] = [];
@@ -47,11 +62,19 @@ export class RemotePlayerManager {
     this.scene = scene;
     this.assetLoader = assetLoader;
     this.interpolationDelayMs = interpolationDelayMs;
+    this.viewClock = new ViewTickClock(interpolationDelayMs);
   }
 
-  async loadCharacterAsset(
-    modelUrl: string = REMOTE_CHARACTER_MODEL_URL
-  ): Promise<void> {
+  setFootstepListener(listener: FootstepListener): void {
+    this.onFootstep = listener;
+  }
+
+  /** Server tick of the enemies currently drawn on screen. */
+  getViewTick(nowMs: number = performance.now()): number | null {
+    return this.viewClock.sample(nowMs);
+  }
+
+  async loadAssets(): Promise<void> {
     if (this.isDisposed) {
       return;
     }
@@ -60,42 +83,53 @@ export class RemotePlayerManager {
     const controller = new AbortController();
     this.abortController = controller;
 
-    try {
-      const gltf = await this.assetLoader.loadGLTF(modelUrl, controller.signal);
-      if (this.isDisposed || controller.signal.aborted) {
-        disposeObject3D(gltf.scene);
-        return;
+    const [characters] = await Promise.all([
+      Promise.all(
+        CHARACTER_MODEL_URLS.map((url) => this.tryLoad(url, controller.signal))
+      ),
+      Promise.all(
+        Object.entries(WORLD_WEAPON_MODELS).map(async ([weaponId, url]) => {
+          const gltf = await this.tryLoad(url, controller.signal);
+          if (gltf) {
+            this.weaponModels.set(weaponId, gltf.scene);
+          }
+        })
+      ),
+    ]);
+
+    if (this.isDisposed || controller.signal.aborted) {
+      for (const gltf of characters) {
+        if (gltf) {
+          disposeObject3D(gltf.scene);
+        }
       }
-      this.sourceGltf = gltf;
-    } catch (error) {
-      if (
-        this.isDisposed ||
-        controller.signal.aborted ||
-        (error instanceof DOMException && error.name === "AbortError")
-      ) {
-        return;
-      }
-      const reason =
-        error instanceof Error ? error.message : "Unknown loading error";
-      console.warn(
-        `[RemotePlayerManager] Failed to load ${modelUrl} (${reason}). Using fallback character mesh.`
-      );
-      this.sourceGltf = null;
-    } finally {
-      if (this.abortController === controller) {
-        this.abortController = null;
-      }
+      return;
     }
 
-    if (!this.isDisposed) {
-      this.modelReady = true;
-      this.syncPlayers(this.latestRemotePlayers, this.latestLocalSessionId);
+    this.abortController = null;
+    this.characters = characters;
+    this.modelReady = true;
+    this.syncPlayers(this.latestRemotePlayers, this.latestLocalSessionId);
+  }
+
+  private async tryLoad(
+    url: string,
+    signal: AbortSignal
+  ): Promise<GLTF | null> {
+    try {
+      return await this.assetLoader.loadGLTF(url, signal);
+    } catch (error) {
+      if (!signal.aborted) {
+        console.warn(`[RemotePlayerManager] Failed to load ${url}:`, error);
+      }
+      return null;
     }
   }
 
   syncPlayers(
     remotePlayers: readonly PlayerStateSnapshot[],
-    localSessionId: string | null
+    localSessionId: string | null,
+    serverTick: number | null = null
   ): void {
     if (this.isDisposed) {
       return;
@@ -109,6 +143,9 @@ export class RemotePlayerManager {
     }
 
     const nowMs = performance.now();
+    if (serverTick !== null) {
+      this.viewClock.push(serverTick, nowMs);
+    }
     const activeIds = new Set<string>();
     for (const snapshot of remotePlayers) {
       if (localSessionId !== null && snapshot.sessionId === localSessionId) {
@@ -123,7 +160,9 @@ export class RemotePlayerManager {
           this.scene,
           snapshot.sessionId,
           accentColor,
-          this.sourceGltf,
+          this.characters[snapshot.characterId % CHARACTER_MODEL_URLS.length] ??
+            null,
+          this.weaponModels,
           this.interpolationDelayMs
         );
         this.players.set(snapshot.sessionId, player);
@@ -146,7 +185,7 @@ export class RemotePlayerManager {
     }
     const nowMs = performance.now();
     for (const player of this.players.values()) {
-      player.update(deltaSeconds, nowMs);
+      player.update(deltaSeconds, nowMs, this.onFootstep);
     }
   }
 
@@ -202,10 +241,17 @@ export class RemotePlayerManager {
     this.playerColors.clear();
     this.latestRemotePlayers = [];
 
-    if (this.sourceGltf) {
-      disposeObject3D(this.sourceGltf.scene);
-      this.sourceGltf = null;
+    for (const gltf of this.characters) {
+      if (gltf) {
+        disposeObject3D(gltf.scene);
+      }
     }
+    this.characters = [];
+    for (const model of this.weaponModels.values()) {
+      disposeObject3D(model);
+    }
+    this.weaponModels.clear();
+    this.viewClock.clear();
   }
 
   private getOrAssignColor(sessionId: string): number {

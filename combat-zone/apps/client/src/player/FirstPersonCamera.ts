@@ -37,6 +37,17 @@ export class FirstPersonCamera {
     };
   }
 
+  /** Where the crosshair really points, including the recoil currently on screen. */
+  getAimOrientation(): { yaw: number; pitch: number } {
+    return {
+      yaw: normalizeYawAngle(this.yaw + this.recoilYawOffset),
+      pitch: Math.max(
+        MIN_PITCH,
+        Math.min(MAX_PITCH, this.pitch + this.recoilPitchOffset)
+      ),
+    };
+  }
+
   setOrientationFromQuaternion(quaternion: THREE.Quaternion): void {
     this.euler.setFromQuaternion(quaternion, "YXZ");
     this.yaw = this.euler.y;

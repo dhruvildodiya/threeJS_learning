@@ -30,9 +30,13 @@ import {
   type WeaponIdContract,
   type WeaponShotEvent,
 } from "@combat-zone/shared";
+import { observeServerTime } from "../players/serverClock";
 
 interface SyncedPlayerState {
   sessionId: string;
+  name: string;
+  characterId: number;
+  isSpawnProtected: boolean;
   joinedAt: number;
   positionX: number;
   positionY: number;
@@ -72,6 +76,8 @@ interface SyncedRoomState {
   countdownEndsAtMs: number;
   matchEndsAtMs: number;
   serverTimeMs: number;
+  serverTick: number;
+  lobbyReturnAtMs: number;
   matchEndReason: string;
   matchOutcome: string;
   matchResultJson: string;
@@ -87,6 +93,7 @@ export interface GameClientSnapshot {
   ownerWeaponState: OwnerWeaponStateSnapshot | null;
   error: string | null;
   lastEvent: string | null;
+  isReconnecting: boolean;
 }
 
 type SnapshotListener = (snapshot: GameClientSnapshot) => void;
@@ -118,6 +125,7 @@ export class GameClient {
     ownerWeaponState: null,
     error: null,
     lastEvent: null,
+    isReconnecting: false,
   };
 
   constructor(serverUrl: string = DEFAULT_SERVER_URL) {
@@ -171,19 +179,19 @@ export class GameClient {
     return this.snapshot;
   }
 
-  async joinOrCreate(): Promise<void> {
+  async joinOrCreate(name: string): Promise<void> {
     await this.connectWith(() =>
-      this.client.joinOrCreate<SyncedRoomState>(GAME_ROOM_NAME)
+      this.client.joinOrCreate<SyncedRoomState>(GAME_ROOM_NAME, { name })
     );
   }
 
-  async createRoom(): Promise<void> {
+  async createRoom(name: string): Promise<void> {
     await this.connectWith(() =>
-      this.client.create<SyncedRoomState>(GAME_ROOM_NAME)
+      this.client.create<SyncedRoomState>(GAME_ROOM_NAME, { name })
     );
   }
 
-  async joinById(roomId: string): Promise<void> {
+  async joinById(roomId: string, name: string): Promise<void> {
     const trimmed = roomId.trim();
     if (!trimmed) {
       this.updateSnapshot({
@@ -194,7 +202,7 @@ export class GameClient {
     }
 
     await this.connectWith(() =>
-      this.client.joinById<SyncedRoomState>(trimmed)
+      this.client.joinById<SyncedRoomState>(trimmed, { name })
     );
   }
 
@@ -227,6 +235,7 @@ export class GameClient {
         ownerWeaponState: null,
         error: null,
         lastEvent: "Left room",
+        isReconnecting: false,
       });
     }
   }
@@ -389,6 +398,9 @@ export class GameClient {
       state.players.forEach((player) => {
         const snapshot: PlayerStateSnapshot = {
           sessionId: player.sessionId,
+          name: player.name,
+          characterId: player.characterId,
+          isSpawnProtected: player.isSpawnProtected,
           joinedAt: player.joinedAt,
           positionX: player.positionX,
           positionY: player.positionY,
@@ -423,6 +435,8 @@ export class GameClient {
           remotePlayers.push(snapshot);
         }
       });
+
+      observeServerTime(state.serverTimeMs);
 
       let lastEvent = this.snapshot.lastEvent;
       for (const id of currentIds) {
@@ -469,6 +483,8 @@ export class GameClient {
           countdownEndsAtMs: state.countdownEndsAtMs ?? 0,
           matchEndsAtMs: state.matchEndsAtMs ?? 0,
           serverTimeMs: state.serverTimeMs ?? 0,
+          serverTick: state.serverTick ?? 0,
+          lobbyReturnAtMs: state.lobbyReturnAtMs ?? 0,
           matchResult,
           rematchVoteCount: state.rematchVoteCount ?? 0,
           rematchRequiredVotes: state.rematchRequiredVotes ?? players.length,
@@ -496,6 +512,8 @@ export class GameClient {
         countdownEndsAtMs: 0,
         matchEndsAtMs: 0,
         serverTimeMs: 0,
+        serverTick: 0,
+        lobbyReturnAtMs: 0,
         matchResult: null,
         rematchVoteCount: 0,
         rematchRequiredVotes: 0,
@@ -567,6 +585,18 @@ export class GameClient {
     );
     room.send(WEAPON_STATE_SYNC_MESSAGE, {});
 
+    room.onDrop(() => {
+      if (this.room === room) {
+        this.updateSnapshot({ isReconnecting: true });
+      }
+    });
+
+    room.onReconnect(() => {
+      if (this.room === room) {
+        this.updateSnapshot({ isReconnecting: false });
+      }
+    });
+
     room.onError((code, message) => {
       if (this.room !== room) {
         return;
@@ -588,8 +618,9 @@ export class GameClient {
         sessionId: null,
         room: null,
         ownerWeaponState: null,
-        error: `Unexpected disconnection (${code})${reason ? `: ${reason}` : ""}`,
+        error: `Lost connection to the match (${code})${reason ? `: ${reason}` : ""}`,
         lastEvent: "Disconnected unexpectedly",
+        isReconnecting: false,
       });
     });
   }

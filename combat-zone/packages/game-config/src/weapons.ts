@@ -15,6 +15,7 @@ export interface WeaponDefinition {
   readonly slot: number;
   readonly name: string;
   readonly damage: number;
+  readonly headshotMultiplier: number;
   readonly pellets: number;
   readonly magazineSize: number;
   readonly reserveAmmo: number;
@@ -35,6 +36,7 @@ export const WEAPONS: Readonly<Record<WeaponId, WeaponDefinition>> = {
     slot: 1,
     name: "Pulse Rifle",
     damage: 20,
+    headshotMultiplier: 1.75,
     pellets: 1,
     magazineSize: 30,
     reserveAmmo: 120,
@@ -53,6 +55,7 @@ export const WEAPONS: Readonly<Record<WeaponId, WeaponDefinition>> = {
     slot: 2,
     name: "Plasma Shotgun",
     damage: 12,
+    headshotMultiplier: 1.25,
     pellets: 8,
     magazineSize: 8,
     reserveAmmo: 32,
@@ -71,6 +74,7 @@ export const WEAPONS: Readonly<Record<WeaponId, WeaponDefinition>> = {
     slot: 3,
     name: "Rail Sniper",
     damage: 80,
+    headshotMultiplier: 2,
     pellets: 1,
     magazineSize: 5,
     reserveAmmo: 20,
@@ -89,6 +93,7 @@ export const WEAPONS: Readonly<Record<WeaponId, WeaponDefinition>> = {
     slot: 4,
     name: "Arc Pistol",
     damage: 18,
+    headshotMultiplier: 2,
     pellets: 1,
     magazineSize: 12,
     reserveAmmo: 60,
@@ -107,6 +112,7 @@ export const WEAPONS: Readonly<Record<WeaponId, WeaponDefinition>> = {
     slot: 5,
     name: "Vortex SMG",
     damage: 13,
+    headshotMultiplier: 1.6,
     pellets: 1,
     magazineSize: 36,
     reserveAmmo: 144,
@@ -125,6 +131,7 @@ export const WEAPONS: Readonly<Record<WeaponId, WeaponDefinition>> = {
     slot: 6,
     name: "Heavy Rifle",
     damage: 28,
+    headshotMultiplier: 1.75,
     pellets: 1,
     magazineSize: 24,
     reserveAmmo: 96,

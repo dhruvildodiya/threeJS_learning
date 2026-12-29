@@ -10,6 +10,9 @@ export type ConnectionStatus =
 
 export interface PlayerStateSnapshot {
   readonly sessionId: string;
+  readonly name: string;
+  readonly characterId: number;
+  readonly isSpawnProtected: boolean;
   readonly joinedAt: number;
   readonly positionX: number;
   readonly positionY: number;
@@ -47,6 +50,8 @@ export interface RoomSummary {
   readonly countdownEndsAtMs: number;
   readonly matchEndsAtMs: number;
   readonly serverTimeMs: number;
+  readonly serverTick: number;
+  readonly lobbyReturnAtMs: number;
   readonly matchResult: MatchResult | null;
   readonly rematchVoteCount: number;
   readonly rematchRequiredVotes: number;
@@ -55,6 +60,8 @@ export interface RoomSummary {
   readonly remotePlayers: readonly PlayerStateSnapshot[];
   readonly players: readonly PlayerStateSnapshot[];
 }
+
+export { PLAYER_NAME_MAX_LENGTH, sanitizePlayerName } from "./playerName.js";
 
 export {
   ALLOWED_MATCH_TRANSITIONS,

@@ -62,6 +62,7 @@ export class TrainingTargetManager {
   private readonly physicsWorld: PhysicsWorld;
   private readonly targetsByCollider = new Map<number, TrainingTarget>();
   private readonly targets: TrainingTarget[] = [];
+  private isActive = true;
   private isDisposed = false;
 
   constructor(
@@ -134,8 +135,18 @@ export class TrainingTargetManager {
     };
   }
 
+  setActive(active: boolean): void {
+    if (this.isDisposed || this.isActive === active) {
+      return;
+    }
+    this.isActive = active;
+    for (const target of this.targets) {
+      target.setActive(active);
+    }
+  }
+
   update(deltaSeconds: number): void {
-    if (this.isDisposed) {
+    if (this.isDisposed || !this.isActive) {
       return;
     }
     for (const target of this.targets) {

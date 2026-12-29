@@ -3,6 +3,9 @@ import { GAME_CONFIG } from "@combat-zone/game-config";
 
 export class PlayerState extends Schema {
   @type("string") sessionId: string = "";
+  @type("string") name: string = "";
+  @type("number") characterId: number = 0;
+  @type("boolean") isSpawnProtected: boolean = false;
   @type("number") joinedAt: number = 0;
   @type("number") positionX: number = 0;
   @type("number") positionY: number = 0;
@@ -39,6 +42,8 @@ export class GameRoomState extends Schema {
   @type("number") countdownEndsAtMs: number = 0;
   @type("number") matchEndsAtMs: number = 0;
   @type("number") serverTimeMs: number = 0;
+  @type("number") serverTick: number = 0;
+  @type("number") lobbyReturnAtMs: number = 0;
   @type("string") matchEndReason: string = "";
   @type("string") matchOutcome: string = "";
   @type("string") matchResultJson: string = "";

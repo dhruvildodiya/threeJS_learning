@@ -1,4 +1,4 @@
-import type { WeaponId } from "@combat-zone/game-config";
+import { GAME_CONFIG, type WeaponId } from "@combat-zone/game-config";
 import type {
   MatchResult,
   MatchState,
@@ -12,7 +12,7 @@ import type {
   WeaponFireRequest,
   WeaponShotEvent,
 } from "@combat-zone/shared";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   DEFAULT_ARENA_MODEL_URL,
   type EnvironmentStatus,
@@ -33,10 +33,14 @@ import type { RemoteInterpolationDiagnostics } from "../players/RemotePlayerMana
 import {
   addKillFeedEntry,
   formatPlayerName,
+  formatWeaponName,
   pruneKillFeedEntries,
   sortScoreboardPlayers,
   type KillFeedEntry,
 } from "../players/scoreboardUtils";
+import { KillAnnouncer } from "../players/killAnnouncer";
+import { estimateServerNow } from "../players/serverClock";
+import type { GameSettings } from "../settings";
 import { shouldShowMatchResults } from "../players/matchResultsUtils";
 import type { TargetAimInfo } from "../targets/TrainingTargetManager";
 import type { WeaponManagerSnapshot } from "../weapons/WeaponManager";
@@ -50,7 +54,26 @@ const PRESETS: readonly { id: CameraPreset; label: string }[] = [
   { id: "top", label: "Top" },
 ];
 
+/** The few engine controls the menus need. */
+export interface EngineApi {
+  requestPointerLock(): void;
+}
+
+interface Announcement {
+  readonly id: number;
+  readonly title: string | null;
+  readonly detail: string;
+}
+
 export interface ArenaViewportProps {
+  engineApiRef: RefObject<EngineApi | null>;
+  settings: GameSettings;
+  onPointerLockChange: (locked: boolean) => void;
+  isHudVisible: boolean;
+  isReconnecting?: boolean;
+  serverTick?: number | null;
+  lobbyReturnAtMs?: number;
+  onLeave?: () => void;
   players?: readonly PlayerStateSnapshot[];
   remotePlayers?: readonly PlayerStateSnapshot[];
   localPlayer?: PlayerStateSnapshot | null;
@@ -60,7 +83,6 @@ export interface ArenaViewportProps {
   matchState?: MatchState;
   countdownEndsAtMs?: number;
   matchEndsAtMs?: number;
-  serverTimeMs?: number;
   matchResult?: MatchResult | null;
   rematchVoteCount?: number;
   rematchRequiredVotes?: number;
@@ -88,6 +110,14 @@ export interface ArenaViewportProps {
 }
 
 export function ArenaViewport({
+  engineApiRef,
+  settings,
+  onPointerLockChange,
+  isHudVisible,
+  isReconnecting = false,
+  serverTick = null,
+  lobbyReturnAtMs = 0,
+  onLeave,
   players = [],
   remotePlayers = [],
   localPlayer = null,
@@ -97,7 +127,6 @@ export function ArenaViewport({
   matchState = "WAITING",
   countdownEndsAtMs = 0,
   matchEndsAtMs = 0,
-  serverTimeMs = 0,
   matchResult = null,
   rematchVoteCount = 0,
   rematchRequiredVotes = 0,
@@ -126,7 +155,19 @@ export function ArenaViewport({
   const [cameraMode, setCameraMode] = useState<CameraMode>("fps");
   const [activePreset, setActivePreset] = useState<CameraPreset>("overview");
   const [isPointerLocked, setIsPointerLocked] = useState(false);
-  const [sensitivity, setSensitivity] = useState(0.0022);
+  const [showDebug, setShowDebug] = useState(false);
+  const [hitDamage, setHitDamage] = useState<{
+    id: number;
+    amount: number;
+    isHeadshot: boolean;
+  } | null>(null);
+  const [announcement, setAnnouncement] = useState<Announcement | null>(null);
+  const [killedBy, setKilledBy] = useState<string | null>(null);
+  const announcerRef = useRef(new KillAnnouncer());
+  const playersRef = useRef(players);
+  playersRef.current = players;
+  const onPointerLockChangeRef = useRef(onPointerLockChange);
+  onPointerLockChangeRef.current = onPointerLockChange;
   const [spawnNames, setSpawnNames] = useState<readonly string[]>([]);
   const [telemetry, setTelemetry] = useState<PlayerTelemetry | null>(null);
   const [weaponState, setWeaponState] = useState<WeaponManagerSnapshot | null>(
@@ -186,7 +227,10 @@ export function ArenaViewport({
 
     const engine = new GameEngine(canvas, {
       onEnvironmentStatus: setEnvStatus,
-      onPointerLockChange: setIsPointerLocked,
+      onPointerLockChange: (locked) => {
+        setIsPointerLocked(locked);
+        onPointerLockChangeRef.current(locked);
+      },
       onSpawnPointsLoaded: setSpawnNames,
       onTelemetry: setTelemetry,
       onWeaponChange: setWeaponState,
@@ -222,6 +266,9 @@ export function ArenaViewport({
       },
     });
     engineRef.current = engine;
+    engineApiRef.current = {
+      requestPointerLock: () => engine.requestPointerLock(),
+    };
     void engine.start();
 
     return () => {
@@ -243,12 +290,64 @@ export function ArenaViewport({
       }
       engine.dispose();
       engineRef.current = null;
+      engineApiRef.current = null;
     };
   }, []);
 
   useEffect(() => {
-    engineRef.current?.syncRemotePlayers(remotePlayers, localSessionId);
-  }, [remotePlayers, localSessionId]);
+    engineRef.current?.setMouseSensitivity(settings.sensitivity);
+    engineRef.current?.setMasterVolume(settings.volume);
+    engineRef.current?.setGraphicsQuality(settings.graphics);
+  }, [
+    settings.sensitivity,
+    settings.volume,
+    settings.graphics,
+    envStatus,
+  ]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.code === "F3") {
+        event.preventDefault();
+        setShowDebug((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (!hitDamage) {
+      return;
+    }
+    const timer = window.setTimeout(() => setHitDamage(null), 700);
+    return () => window.clearTimeout(timer);
+  }, [hitDamage]);
+
+  useEffect(() => {
+    if (!announcement) {
+      return;
+    }
+    const timer = window.setTimeout(() => setAnnouncement(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [announcement]);
+
+  useEffect(() => {
+    if (countdownDisplay !== null) {
+      engineRef.current?.playCountdownBeep(false);
+    }
+  }, [countdownDisplay]);
+
+  useEffect(() => {
+    engineRef.current?.syncRemotePlayers(
+      // Until the match starts the local camera is not at its server spawn.
+      matchState === "WAITING" || matchState === "COUNTDOWN"
+        ? []
+        : remotePlayers,
+      localSessionId,
+      serverTick
+    );
+  }, [remotePlayers, localSessionId, serverTick, matchState]);
 
   useEffect(() => {
     engineRef.current?.syncLocalPlayerState(
@@ -270,6 +369,9 @@ export function ArenaViewport({
 
     if (prev === "COUNTDOWN" && matchState === "IN_PROGRESS") {
       uiEventTrackerRef.current.reset();
+      announcerRef.current.reset();
+      setKilledBy(null);
+      engineRef.current?.playCountdownBeep(true);
       setMatchBanner("GO!");
       if (bannerTimerRef.current !== null) {
         window.clearTimeout(bannerTimerRef.current);
@@ -344,7 +446,7 @@ export function ArenaViewport({
     }
 
     const tick = () => {
-      const remainingMs = Math.max(0, countdownEndsAtMs - Date.now());
+      const remainingMs = Math.max(0, countdownEndsAtMs - estimateServerNow());
       const seconds = Math.ceil(remainingMs / 1000);
       setCountdownDisplay(seconds > 0 ? Math.min(5, seconds) : 1);
     };
@@ -384,6 +486,7 @@ export function ArenaViewport({
         return;
       }
       setDamageFlashActive(true);
+      engineRef.current?.playHurt();
       if (
         lp &&
         event.sourceX !== undefined &&
@@ -423,6 +526,20 @@ export function ArenaViewport({
       if (!uiEventTrackerRef.current.shouldProcessHitConfirm(event)) {
         return;
       }
+      engineRef.current?.playHitConfirm(
+        event.isHeadshot ?? false,
+        event.eliminated,
+        event.hitPoint
+      );
+      const { damage } = event;
+      if (damage) {
+        // Rapid hits add up into one growing number.
+        setHitDamage((prev) => ({
+          id: event.shotSequence,
+          amount: (prev?.amount ?? 0) + damage,
+          isHeadshot: event.isHeadshot ?? false,
+        }));
+      }
       if (event.eliminated) {
         setKillMarkerActive(true);
         if (killTimerRef.current !== null) {
@@ -455,6 +572,22 @@ export function ArenaViewport({
       }
       const nowMs = Date.now();
       setKillFeed((prev) => addKillFeedEntry(prev, event, nowMs));
+      const nameOf = (sessionId: string) =>
+        playersRef.current.find((p) => p.sessionId === sessionId)?.name ||
+        formatPlayerName(sessionId);
+      if (event.attackerSessionId === localSessionIdRef.current) {
+        setAnnouncement({
+          id: nowMs,
+          title: announcerRef.current.registerKill(nowMs),
+          detail: `${event.isHeadshot ? "Headshot" : "Eliminated"}: ${nameOf(event.eliminatedSessionId)}`,
+        });
+      }
+      if (event.eliminatedSessionId === localSessionIdRef.current) {
+        announcerRef.current.registerDeath();
+        setKilledBy(
+          `${nameOf(event.attackerSessionId)} · ${formatWeaponName(event.weaponId)}`
+        );
+      }
       if (
         localSessionIdRef.current &&
         event.eliminatedSessionId === localSessionIdRef.current
@@ -574,10 +707,24 @@ export function ArenaViewport({
     engineRef.current?.setCameraPreset(preset);
   };
 
-  const handleSensitivityChange = (value: number) => {
-    setSensitivity(value);
-    engineRef.current?.setMouseSensitivity(value);
-  };
+  const nameOf = (sessionId: string): string =>
+    players.find((p) => p.sessionId === sessionId)?.name ||
+    formatPlayerName(sessionId);
+  const bestRivalScore = remotePlayers.reduce(
+    (best, p) => Math.max(best, p.score),
+    0
+  );
+  const isInMatch = isMultiplayerConnected && matchState === "IN_PROGRESS";
+  const health = isMultiplayerConnected
+    ? (localPlayer?.health ?? 0)
+    : (lifecycle?.currentHealth ?? 0);
+  const maxHealth = isMultiplayerConnected
+    ? (localPlayer?.maxHealth ?? GAME_CONFIG.startingHealth)
+    : (lifecycle?.maxHealth ?? GAME_CONFIG.startingHealth);
+  const healthPct = Math.max(0, Math.min(100, (health / maxHealth) * 100));
+  const isLocalAlive = isMultiplayerConnected
+    ? (localPlayer?.isAlive ?? false)
+    : lifecycle?.state === "ALIVE";
 
   return (
     <div className="viewport-wrapper">
@@ -591,6 +738,53 @@ export function ArenaViewport({
         }}
       />
 
+      {isInMatch && (
+        <div className="score-hud" aria-label="Score">
+          <span className="score-hud-you">{localPlayer?.score ?? 0}</span>
+          <span className="score-hud-goal">
+            first to {GAME_CONFIG.matchScoreLimit}
+          </span>
+          <span className="score-hud-rival">{bestRivalScore}</span>
+        </div>
+      )}
+
+      {isLocalAlive && healthPct <= 40 && (
+        <div
+          className="low-health-vignette"
+          style={{ opacity: (45 - healthPct) / 45 }}
+          aria-hidden="true"
+        />
+      )}
+
+      {isPointerLocked && hitDamage && (
+        <div
+          key={hitDamage.id}
+          className={
+            hitDamage.isHeadshot ? "hit-damage hit-damage-head" : "hit-damage"
+          }
+          aria-hidden="true"
+        >
+          {hitDamage.amount}
+        </div>
+      )}
+
+      {isInMatch && announcement && (
+        <div key={announcement.id} className="kill-callout" role="status">
+          {announcement.title && <strong>{announcement.title}</strong>}
+          <span>{announcement.detail}</span>
+        </div>
+      )}
+
+      {isInMatch && localPlayer?.isSpawnProtected && (
+        <div className="status-chip">Spawn protected</div>
+      )}
+
+      {isReconnecting && (
+        <div className="reconnect-banner" role="alert">
+          Connection lost. Reconnecting...
+        </div>
+      )}
+
       {!showMatchResults && cameraMode === "fps" && isPointerLocked && isSniperScope && (
         <div className="sniper-scope-overlay" aria-hidden="true">
           <div className="sniper-scope-ring" />
@@ -603,7 +797,6 @@ export function ArenaViewport({
         <MatchTimerHud
           isActive={matchState === "IN_PROGRESS"}
           matchEndsAtMs={matchEndsAtMs}
-          serverTimeMs={serverTimeMs}
         />
       )}
 
@@ -648,11 +841,13 @@ export function ArenaViewport({
             return (
               <div key={entry.id} className={itemClass}>
                 <span className="kill-feed-player">
-                  {formatPlayerName(entry.attackerSessionId)}
+                  {nameOf(entry.attackerSessionId)}
                 </span>
-                <span className="kill-feed-weapon">{entry.weaponName}</span>
+                <span className="kill-feed-weapon">{entry.weaponName}
+                  {entry.isHeadshot && " · Headshot"}
+                </span>
                 <span className="kill-feed-player">
-                  {formatPlayerName(entry.eliminatedSessionId)}
+                  {nameOf(entry.eliminatedSessionId)}
                 </span>
               </div>
             );
@@ -704,7 +899,7 @@ export function ArenaViewport({
                           }
                         >
                           <td className="scoreboard-player-cell">
-                            {formatPlayerName(player.sessionId)}
+                            {player.name || formatPlayerName(player.sessionId)}
                             {isLocal && (
                               <span className="scoreboard-you-badge">YOU</span>
                             )}
@@ -754,6 +949,7 @@ export function ArenaViewport({
         !localPlayer.isAlive && (
           <div className="death-overlay" role="status" aria-live="polite">
             <h2>ELIMINATED</h2>
+            {killedBy && <p className="death-killer">by {killedBy}</p>}
             {mpRespawnRemaining > 0 && (
               <p>
                 Respawning in {Math.ceil(mpRespawnRemaining * 10) / 10}s...
@@ -808,11 +1004,15 @@ export function ArenaViewport({
                 : hitMarkerActive
                   ? "crosshair crosshair-hit"
                   : isAiming
-                    ? "crosshair crosshair-ads"
+                    ? weaponState?.equipped?.id === "rail_sniper"
+                      ? "crosshair crosshair-hidden"
+                      : "crosshair crosshair-ads"
                     : "crosshair"
             }
             aria-hidden="true"
-          />
+          >
+            <i /><i /><i /><i />
+          </div>
         )}
 
       {showMatchResults && matchResult && (
@@ -824,10 +1024,12 @@ export function ArenaViewport({
           canRematch={canRematch}
           localHasVotedRematch={localPlayer?.rematchVote ?? false}
           onRematchVote={onRematchVote}
+          lobbyReturnAtMs={lobbyReturnAtMs}
+          onLeave={onLeave}
         />
       )}
 
-      <div className="viewport-hud">
+      {showDebug && <div className="viewport-hud">
         <div className="env-status">
           <span className={`badge badge-env-${envStatus.source}`}>
             {envStatus.source === "glb"
@@ -926,20 +1128,6 @@ export function ArenaViewport({
               </div>
             )}
 
-            <label className="sensitivity-row">
-              <span>Mouse Sens: {(sensitivity * 1000).toFixed(1)}</span>
-              <input
-                type="range"
-                min={0.0005}
-                max={0.006}
-                step={0.0001}
-                value={sensitivity}
-                onChange={(e) =>
-                  handleSensitivityChange(Number(e.target.value))
-                }
-              />
-            </label>
-
             {telemetry && (
               <p className="controls-hint">
                 Pos: ({telemetry.position.x}, {telemetry.position.y},{" "}
@@ -975,93 +1163,68 @@ export function ArenaViewport({
               </p>
             )}
 
-            <p className="controls-hint">
-              WASD: Move · Shift: Sprint · Ctrl: Crouch · Space: Jump · LMB: Fire · RMB: Scope/ADS · R: Reload · 1-6: Weapon · Tab: Scoreboard · Esc: Unlock
-            </p>
           </div>
         )}
-      </div>
+      </div>}
 
-      {cameraMode === "fps" && (isMultiplayerConnected ? localPlayer : lifecycle) && (() => {
-        const currentHp =
-          isMultiplayerConnected && localPlayer
-            ? localPlayer.health
-            : lifecycle?.currentHealth ?? 0;
-        const maxHp =
-          isMultiplayerConnected && localPlayer
-            ? localPlayer.maxHealth
-            : lifecycle?.maxHealth ?? 100;
-        const pct = maxHp > 0 ? Math.max(0, Math.min(100, (currentHp / maxHp) * 100)) : 0;
-        return (
-          <div className="player-health-hud" aria-label="Player Health">
-            <div className="player-health-header">
-              <span>HP</span>
-              <span>
-                {currentHp} / {maxHp}
-              </span>
-            </div>
-            <div className="player-health-bar">
+      {isHudVisible && !showMatchResults && cameraMode === "fps" && (
+        <div className="combat-hud">
+          <div className="hud-health" aria-label="Player Health">
+            <strong className={healthPct <= 30 ? "hud-danger" : undefined}>
+              {Math.ceil(health)}
+            </strong>
+            <div className="hud-health-bar">
               <div
-                className="player-health-fill"
-                style={{
-                  width: `${pct}%`,
-                  backgroundColor:
-                    currentHp > 50
-                      ? "#34d399"
-                      : currentHp > 25
-                        ? "#fbbf24"
-                        : "#ef4444",
-                }}
+                className={
+                  healthPct <= 30 ? "hud-health-fill hud-danger" : "hud-health-fill"
+                }
+                style={{ width: `${healthPct}%` }}
               />
             </div>
           </div>
-        );
-      })()}
 
-      {cameraMode === "fps" && weaponState?.equipped && (
-        <div className="weapon-hud" aria-label="Equipped Weapon">
-          <div className="weapon-active">
-            <span className="weapon-slot-badge">
-              [{weaponState.equipped.slot}]
-            </span>
-            <strong>{weaponState.equipped.name}</strong>
-            <span
-              className={
-                weaponState.equipped.isEmpty
-                  ? "weapon-ammo weapon-ammo-empty"
-                  : "weapon-ammo"
-              }
-            >
-              {weaponState.equipped.ammoInMagazine} /{" "}
-              {weaponState.equipped.reserveAmmo}
-            </span>
-            {weaponState.equipped.isReloading && (
-              <span className="weapon-reload-badge">
-                Reloading{" "}
-                {Math.round(weaponState.equipped.reloadProgress * 100)}%
-              </span>
-            )}
-            {!weaponState.equipped.isReloading &&
-              weaponState.equipped.isEmpty && (
-                <span className="weapon-empty-badge">EMPTY (R)</span>
-              )}
-          </div>
-          <div className="weapon-slots">
-            {weaponState.weapons.map((weapon) => (
-              <button
-                key={weapon.id}
-                type="button"
-                className={
-                  weapon.id === weaponState.equipped?.id
-                    ? "preset-btn active"
-                    : "preset-btn"
-                }
-                onClick={() => engineRef.current?.switchWeaponSlot(weapon.slot)}
-              >
-                {weapon.slot}. {weapon.name}
-              </button>
-            ))}
-          </div>
+          {weaponState?.equipped && (
+            <div className="hud-weapon" aria-label="Equipped Weapon">
+              <div className="hud-ammo">
+                <strong
+                  className={
+                    weaponState.equipped.ammoInMagazine <=
+                    weaponState.equipped.definition.magazineSize * 0.25
+                      ? "hud-danger"
+                      : undefined
+                  }
+                >
+                  {weaponState.equipped.ammoInMagazine}
+                </strong>
+                <span>/ {weaponState.equipped.reserveAmmo}</span>
+              </div>
+              <div className="hud-weapon-name">{weaponState.equipped.name}</div>
+              <ol className="hud-slots">
+                {weaponState.weapons.map((weapon) => (
+                  <li
+                    key={weapon.id}
+                    className={
+                      weapon.id === weaponState.equipped?.id
+                        ? "hud-slot-active"
+                        : undefined
+                    }
+                  >
+                    {weapon.slot}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+
+          {weaponState?.equipped?.isReloading && (
+            <div className="hud-reload" aria-label="Reloading">
+              <div
+                style={{
+                  width: `${weaponState.equipped.reloadProgress * 100}%`,
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
     </div>

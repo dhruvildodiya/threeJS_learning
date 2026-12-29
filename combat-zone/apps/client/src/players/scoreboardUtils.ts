@@ -15,6 +15,7 @@ export interface KillFeedEntry {
   readonly weaponId: WeaponIdContract;
   readonly weaponName: string;
   readonly shotSequence: number;
+  readonly isHeadshot: boolean;
   readonly createdAtMs: number;
 }
 
@@ -89,6 +90,7 @@ export function addKillFeedEntry(
     weaponId: event.weaponId,
     weaponName: formatWeaponName(event.weaponId),
     shotSequence: event.shotSequence,
+    isHeadshot: event.isHeadshot ?? false,
     createdAtMs: nowMs,
   };
 

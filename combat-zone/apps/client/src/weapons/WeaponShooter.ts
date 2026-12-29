@@ -1,4 +1,4 @@
-import type { WeaponDefinition } from "@combat-zone/game-config";
+import { createShotRng, type WeaponDefinition } from "@combat-zone/game-config";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
 import type { PhysicsWorld, RaycastHit } from "../physics/PhysicsWorld";
@@ -19,25 +19,22 @@ export class WeaponShooter {
     physicsWorld: PhysicsWorld,
     definition: WeaponDefinition,
     excludeCollider?: RAPIER.Collider,
-    isAiming = false,
-    extraSpreadRadians = 0
+    spread = definition.spreadRadians,
+    shotSequence = 0
   ): PelletShotResult[] {
     camera.getWorldDirection(this.forward);
     this.right.crossVectors(this.forward, camera.up).normalize();
     this.up.crossVectors(this.right, this.forward).normalize();
 
-    const spread =
-      definition.spreadRadians *
-        (isAiming ? definition.adsSpreadMultiplier : 1) +
-      extraSpreadRadians;
+    const rng = createShotRng(shotSequence);
     const results: PelletShotResult[] = [];
 
     for (let i = 0; i < definition.pellets; i++) {
       this.pelletDir.copy(this.forward);
 
       if (spread > 0) {
-        const angle = Math.random() * Math.PI * 2;
-        const radius = Math.sqrt(Math.random()) * spread;
+        const angle = rng() * Math.PI * 2;
+        const radius = Math.sqrt(rng()) * spread;
         this.pelletDir
           .addScaledVector(this.right, Math.cos(angle) * radius)
           .addScaledVector(this.up, Math.sin(angle) * radius)

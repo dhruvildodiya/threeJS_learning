@@ -40,7 +40,11 @@ export const ALLOWED_MATCH_TRANSITIONS: Readonly<
   FINISHED: ["WAITING"],
 } as const;
 
-export const MATCH_END_REASONS = ["TIME_LIMIT", "SCORE_LIMIT"] as const;
+export const MATCH_END_REASONS = [
+  "TIME_LIMIT",
+  "SCORE_LIMIT",
+  "OPPONENTS_LEFT",
+] as const;
 export const MatchEndReasonSchema = z.enum(MATCH_END_REASONS);
 export type MatchEndReason = z.infer<typeof MatchEndReasonSchema>;
 
@@ -51,6 +55,7 @@ export type MatchOutcome = z.infer<typeof MatchOutcomeSchema>;
 export const MatchResultPlayerStatSchema = z
   .object({
     sessionId: z.string(),
+    name: z.string().optional(),
     kills: z.number().int().min(0),
     deaths: z.number().int().min(0),
     score: z.number().int().min(0),

@@ -28,6 +28,7 @@ export interface ResultsLeaderboardRow {
 const END_REASON_LABELS: Readonly<Record<MatchEndReason, string>> = {
   TIME_LIMIT: "Time limit reached",
   SCORE_LIMIT: "Score limit reached",
+  OPPONENTS_LEFT: "Opponents left the match",
 };
 
 export function formatMatchEndReason(endReason: MatchEndReason): string {
@@ -110,7 +111,7 @@ export function buildResultsLeaderboardRows(
 
     rows.push({
       sessionId: player.sessionId,
-      displayName: formatPlayerName(player.sessionId),
+      displayName: player.name || formatPlayerName(player.sessionId),
       rank,
       kills: player.kills,
       deaths: player.deaths,

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { ArenaSurfaceStyler, markWideNeon } from "./ArenaSurfaceStyler";
 import { AssetLoader } from "./AssetLoader";
 import { disposeObject3D } from "./disposal";
 
@@ -21,6 +22,7 @@ export interface SpawnPoint {
 export class EnvironmentManager {
   private readonly scene: THREE.Scene;
   private readonly assetLoader: AssetLoader;
+  private readonly styler = new ArenaSurfaceStyler();
   private activeEnvironment: THREE.Object3D | null = null;
   private abortController: AbortController | null = null;
   private isDisposed = false;
@@ -91,6 +93,15 @@ export class EnvironmentManager {
             }
           }
 
+          if (child.name.startsWith("Props_NeonLights")) {
+            const original = child.geometry;
+            child.geometry = markWideNeon(original);
+            original.dispose();
+          }
+          child.material = Array.isArray(child.material)
+            ? child.material.map((m) => this.styler.style(m, child.name))
+            : this.styler.style(child.material, child.name);
+
           const materials = Array.isArray(child.material)
             ? child.material
             : [child.material];
@@ -103,6 +114,7 @@ export class EnvironmentManager {
       });
 
       this.activeEnvironment = gltf.scene;
+      this.styler.bake(this.getColliderMeshes());
       this.scene.add(gltf.scene);
 
       return {
@@ -182,9 +194,12 @@ export class EnvironmentManager {
         return;
       }
       const position = new THREE.Vector3();
-      const quaternion = new THREE.Quaternion();
       child.getWorldPosition(position);
-      child.getWorldQuaternion(quaternion);
+      // The markers in the model face the walls; look at the arena centre.
+      const quaternion = new THREE.Quaternion().setFromAxisAngle(
+        new THREE.Vector3(0, 1, 0),
+        Math.atan2(position.x, position.z)
+      );
       spawns.push({ name: child.name, position, quaternion });
     });
 
@@ -231,6 +246,7 @@ export class EnvironmentManager {
     }
     this.scene.remove(this.activeEnvironment);
     disposeObject3D(this.activeEnvironment);
+    this.styler.dispose();
     this.activeEnvironment = null;
   }
 

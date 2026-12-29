@@ -1,10 +1,10 @@
 import { GAME_CONFIG } from "@combat-zone/game-config";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { estimateServerNow } from "../players/serverClock";
 
 export interface MatchTimerHudProps {
   readonly isActive: boolean;
   readonly matchEndsAtMs: number;
-  readonly serverTimeMs: number;
 }
 
 export function formatMatchTime(remainingSeconds: number): string {
@@ -17,16 +17,8 @@ export function formatMatchTime(remainingSeconds: number): string {
 export function MatchTimerHud({
   isActive,
   matchEndsAtMs,
-  serverTimeMs,
 }: MatchTimerHudProps) {
-  const clockOffsetRef = useRef(0);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
-
-  useEffect(() => {
-    if (serverTimeMs > 0) {
-      clockOffsetRef.current = serverTimeMs - Date.now();
-    }
-  }, [serverTimeMs, matchEndsAtMs]);
 
   useEffect(() => {
     if (!isActive || matchEndsAtMs <= 0) {
@@ -35,10 +27,9 @@ export function MatchTimerHud({
     }
 
     const update = () => {
-      const estimatedServerNow = Date.now() + clockOffsetRef.current;
       const remaining = Math.max(
         0,
-        Math.ceil((matchEndsAtMs - estimatedServerNow) / 1000)
+        Math.ceil((matchEndsAtMs - estimateServerNow()) / 1000)
       );
       setRemainingSeconds(remaining);
     };

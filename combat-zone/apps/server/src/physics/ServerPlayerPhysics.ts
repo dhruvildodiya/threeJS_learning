@@ -147,6 +147,22 @@ export class ServerPlayerPhysics {
     }
   }
 
+  /** Temporarily places a body for lag compensation; pair with a restoring call. */
+  setPose(
+    body: ServerPlayerBody,
+    pose: { x: number; y: number; z: number; halfHeight: number }
+  ): void {
+    if (body.halfHeight !== pose.halfHeight) {
+      body.collider.setHalfHeight(pose.halfHeight);
+      body.halfHeight = pose.halfHeight;
+    }
+    body.rigidBody.setTranslation({ x: pose.x, y: pose.y, z: pose.z }, true);
+  }
+
+  syncColliders(): void {
+    this.physicsWorld.world.propagateModifiedBodyPositionsToColliders();
+  }
+
   private canStandUp(body: ServerPlayerBody): boolean {
     const { rapier, world } = this.physicsWorld;
     const pos = body.rigidBody.translation();
@@ -165,7 +181,7 @@ export class ServerPlayerPhysics {
       0.01,
       heightDelta,
       true,
-      undefined,
+      rapier.QueryFilterFlags.EXCLUDE_KINEMATIC,
       undefined,
       body.collider
     );

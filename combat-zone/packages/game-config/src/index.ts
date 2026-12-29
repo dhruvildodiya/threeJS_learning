@@ -53,12 +53,20 @@ export interface ArenaSpawnConfig {
   readonly pitch: number;
 }
 
+/** Yaw 0 looks down -Z; every spawn faces the arena centre. */
 export const ARENA_SPAWN_POINTS: readonly ArenaSpawnConfig[] = [
-  { id: "SPAWN_A_Cyan_NE", x: 25, y: 0.12, z: -25, yaw: -Math.PI * 0.75, pitch: 0 },
-  { id: "SPAWN_B_Blue_NW", x: -25, y: 0.12, z: -25, yaw: -Math.PI * 0.25, pitch: 0 },
-  { id: "SPAWN_C_Orange_SW", x: -25, y: 0.12, z: 25, yaw: Math.PI * 0.25, pitch: 0 },
-  { id: "SPAWN_D_White_SE", x: 25, y: 0.12, z: 25, yaw: Math.PI * 0.75, pitch: 0 },
+  { id: "SPAWN_A_Cyan_NE", x: 25, y: 0.12, z: -25, yaw: Math.PI * 0.75, pitch: 0 },
+  { id: "SPAWN_B_Blue_NW", x: -25, y: 0.12, z: -25, yaw: -Math.PI * 0.75, pitch: 0 },
+  { id: "SPAWN_C_Orange_SW", x: -25, y: 0.12, z: 25, yaw: -Math.PI * 0.25, pitch: 0 },
+  { id: "SPAWN_D_White_SE", x: 25, y: 0.12, z: 25, yaw: Math.PI * 0.25, pitch: 0 },
 ] as const;
+
+export {
+  COMBAT_CONFIG,
+  computeSpreadRadians,
+  createShotRng,
+  type ShooterStance,
+} from "./combat.js";
 
 export {
   WEAPONS,

@@ -1,5 +1,13 @@
 import { Room, type Client } from "colyseus";
-import { ARENA_SPAWN_POINTS, GAME_CONFIG } from "@combat-zone/game-config";
+import {
+  ARENA_SPAWN_POINTS,
+  COMBAT_CONFIG,
+  GAME_CONFIG,
+  WEAPONS,
+  computeSpreadRadians,
+  createShotRng,
+  type ArenaSpawnConfig,
+} from "@combat-zone/game-config";
 import {
   MOVEMENT_INPUT_MESSAGE,
   OWNER_WEAPON_STATE_MESSAGE,
@@ -14,9 +22,11 @@ import {
   WEAPON_SHOT_EVENT_MESSAGE,
   WEAPON_STATE_SYNC_MESSAGE,
   WEAPON_SWITCH_MESSAGE,
+  sanitizePlayerName,
   type MatchState,
   type PlayerRespawnedEvent,
   type ShotHitConfirmedEvent,
+  type ShotHitResult,
   type WeaponShotEvent,
 } from "@combat-zone/shared";
 import { MatchManager } from "../match/MatchManager.js";
@@ -31,8 +41,10 @@ import {
 import { ServerPlayerPhysics } from "../physics/ServerPlayerPhysics.js";
 import { ServerDamageManager } from "../weapons/ServerDamageManager.js";
 import { ServerHitDetection } from "../weapons/ServerHitDetection.js";
+import { ServerLagCompensator } from "../weapons/ServerLagCompensator.js";
 import { ServerRespawnManager } from "../weapons/ServerRespawnManager.js";
 import { ServerScoreManager } from "../weapons/ServerScoreManager.js";
+import { ServerVitals } from "../weapons/ServerVitals.js";
 import { ServerWeaponStateManager } from "../weapons/ServerWeaponStateManager.js";
 import { GameRoomState, PlayerState } from "./schema/GameRoomState.js";
 
@@ -44,7 +56,7 @@ export class GameRoom extends Room {
   override maxClients = GAME_CONFIG.maxPlayersPerRoom;
   override patchRate = AUTHORITATIVE_PATCH_INTERVAL_MS;
   override state = new GameRoomState();
-  private nextSpawnIndex = 0;
+  private lobbyReturnRemaining = 0;
   private physicsWorld: ServerPhysicsWorld | null = null;
   private playerPhysics: ServerPlayerPhysics | null = null;
   private movementController: ServerMovementController | null = null;
@@ -53,6 +65,8 @@ export class GameRoom extends Room {
   private readonly weaponStateManager = new ServerWeaponStateManager();
   private readonly damageManager = new ServerDamageManager();
   private readonly respawnManager = new ServerRespawnManager();
+  private readonly lagCompensator = new ServerLagCompensator();
+  private readonly vitals = new ServerVitals();
   private readonly scoreManager = new ServerScoreManager();
   private readonly matchManager = new MatchManager();
   private readonly rematchManager = new RematchManager();
@@ -202,11 +216,19 @@ export class GameRoom extends Room {
       if (!result.accepted) {
         return;
       }
-      const hits = this.hitDetection
-        ? this.hitDetection.resolveShot(result.shotEvent, this.state.players)
-        : [];
+      this.vitals.endProtection(player);
+      const hits = this.resolveShot(
+        result.shotEvent,
+        player,
+        result.isAiming,
+        result.viewTick
+      );
       const damageResult = this.damageManager.processShotHits(
-        hits,
+        hits.filter(
+          (hit) =>
+            hit.hitType !== "player" ||
+            !this.vitals.isProtected(hit.targetSessionId)
+        ),
         this.state.players
       );
       const shotEvent: WeaponShotEvent = {
@@ -219,6 +241,7 @@ export class GameRoom extends Room {
       });
 
       for (const damaged of damageResult.damagedEvents) {
+        this.vitals.onDamaged(damaged.targetSessionId);
         const targetClient = this.clients.find(
           (c) => c.sessionId === damaged.targetSessionId
         );
@@ -230,11 +253,31 @@ export class GameRoom extends Room {
       }
 
       if (damageResult.damagedEvents.length > 0) {
+        const firstHit = hits.find(
+          (hit) =>
+            hit.hitType === "player" && !this.vitals.isProtected(hit.targetSessionId)
+        );
         const confirmEvent: ShotHitConfirmedEvent = {
           weaponId: result.shotEvent.weaponId,
           shotSequence: result.shotEvent.shotSequence,
           hitCount: damageResult.damagedEvents.length,
           eliminated: damageResult.eliminatedEvents.length > 0,
+          damage: damageResult.damagedEvents.reduce(
+            (sum, event) => sum + event.appliedDamage,
+            0
+          ),
+          isHeadshot: damageResult.damagedEvents.some(
+            (event) => event.isHeadshot === true
+          ),
+          ...(firstHit
+            ? {
+                hitPoint: {
+                  x: firstHit.positionX,
+                  y: firstHit.positionY,
+                  z: firstHit.positionZ,
+                },
+              }
+            : {}),
         };
         client.send(SHOT_HIT_CONFIRMED_MESSAGE, confirmEvent);
       }
@@ -277,9 +320,7 @@ export class GameRoom extends Room {
           this.state.players
         );
         if (finished) {
-          this.respawnManager.clear();
-          this.inputBuffer.clear();
-          this.syncMatchSchema();
+          this.enterFinishedState();
         }
       }
     });
@@ -292,24 +333,34 @@ export class GameRoom extends Room {
       if (this.matchManager.updateCountdown(deltaSeconds)) {
         this.syncMatchSchema();
       }
+      if (this.matchManager.getState() === "FINISHED") {
+        this.lobbyReturnRemaining -= deltaSeconds;
+        if (this.lobbyReturnRemaining <= 0) {
+          this.resetMatchToLobby();
+        }
+        return;
+      }
       if (!this.matchManager.isMatchInProgress()) {
         return;
       }
       if (this.matchManager.updateMatchTimer(deltaSeconds, this.state.players)) {
-        this.respawnManager.clear();
-        this.inputBuffer.clear();
-        this.syncMatchSchema();
+        this.enterFinishedState();
         return;
       }
       const readyToRespawn = this.respawnManager.update(deltaSeconds);
       for (const sessionId of readyToRespawn) {
         this.respawnPlayer(sessionId);
       }
-      this.movementController.update(
+      const steps = this.movementController.update(
         deltaSeconds,
         this.state.players,
         this.inputBuffer
       );
+      if (steps > 0 && this.playerPhysics) {
+        this.state.serverTick += steps;
+        this.lagCompensator.record(this.state.serverTick, this.playerPhysics);
+      }
+      this.vitals.update(deltaSeconds, this.state.players);
       const updatedWeaponPlayers = this.weaponStateManager.update(
         deltaSeconds,
         this.state.players
@@ -331,10 +382,8 @@ export class GameRoom extends Room {
     );
   }
 
-  override onJoin(client: Client): void {
-    const spawn =
-      ARENA_SPAWN_POINTS[this.nextSpawnIndex % ARENA_SPAWN_POINTS.length];
-    this.nextSpawnIndex++;
+  override onJoin(client: Client, options?: { name?: unknown }): void {
+    const spawn = this.pickJoinSpawn(client.sessionId);
 
     const playerBody = this.playerPhysics?.createPlayer(client.sessionId, spawn);
     if (playerBody) {
@@ -354,6 +403,8 @@ export class GameRoom extends Room {
 
     const player = new PlayerState();
     player.sessionId = client.sessionId;
+    player.name = this.pickPlayerName(options?.name);
+    player.characterId = this.pickCharacterId();
     player.joinedAt = Date.now();
     player.positionX = initialFeet ? initialFeet.x : spawn.x;
     player.positionY = initialFeet ? initialFeet.y : spawn.y;
@@ -378,12 +429,36 @@ export class GameRoom extends Room {
     this.scoreManager.initializePlayer(player);
 
     this.state.players.set(client.sessionId, player);
+    if (this.matchManager.isMatchInProgress()) {
+      this.vitals.protect(player);
+    }
     this.state.serverTimeMs = Date.now();
     this.updateLobbyEligibility();
 
     console.log(
       `[GameRoom] Player joined: ${client.sessionId} at ${spawn.id} (room=${this.roomId}, players=${this.state.players.size}/${this.maxClients})`
     );
+  }
+
+  /** Connection lost mid-match: hold the player's slot, score and weapons. */
+  override onDrop(client: Client): void {
+    if (!this.matchManager.isMatchInProgress()) {
+      return;
+    }
+    this.allowReconnection(client, COMBAT_CONFIG.reconnectWindowSeconds).catch(
+      () => {
+        // Window expired; Colyseus follows up with onLeave.
+      }
+    );
+  }
+
+  override onReconnect(client: Client): void {
+    const ownerSnapshot = this.weaponStateManager.getOwnerSnapshot(
+      client.sessionId
+    );
+    if (ownerSnapshot) {
+      client.send(OWNER_WEAPON_STATE_MESSAGE, ownerSnapshot);
+    }
   }
 
   override onLeave(client: Client): void {
@@ -397,10 +472,20 @@ export class GameRoom extends Room {
     this.weaponStateManager.removePlayer(client.sessionId);
     this.damageManager.removePlayer(client.sessionId);
     this.scoreManager.removePlayer(client.sessionId);
+    this.lagCompensator.forget(client.sessionId);
+    this.vitals.removePlayer(client.sessionId);
     this.movementController?.removePlayer(client.sessionId);
     this.playerPhysics?.removePlayer(client.sessionId);
     this.state.players.delete(client.sessionId);
-    if (this.matchManager.getState() === "FINISHED") {
+    if (
+      this.matchManager.isMatchInProgress() &&
+      this.state.players.size > 0 &&
+      this.state.players.size < GAME_CONFIG.minPlayersToStart
+    ) {
+      this.matchManager.completeMatch("OPPONENTS_LEFT", this.state.players);
+      this.enterFinishedState();
+    } else if (this.matchManager.getState() === "FINISHED") {
+      this.shortenLobbyReturnWhenAlone();
       const rematchStatus = this.rematchManager.getStatus(
         this.matchManager.getState(),
         this.state.players
@@ -427,6 +512,8 @@ export class GameRoom extends Room {
     this.weaponStateManager.clear();
     this.damageManager.clear();
     this.scoreManager.clear();
+    this.lagCompensator.clear();
+    this.vitals.clear();
     this.matchManager.reset();
     this.hitDetection?.clear();
     this.hitDetection = null;
@@ -457,7 +544,11 @@ export class GameRoom extends Room {
 
     this.inputBuffer.removePlayer(sessionId);
     this.movementController?.resetPlayer(sessionId, spawn.yaw, spawn.pitch);
-    const restoredWeapons = this.weaponStateManager.resetPlayer(sessionId);
+    const restoredWeapons = this.weaponStateManager.resetPlayer(
+      sessionId,
+      true
+    );
+    this.lagCompensator.forget(sessionId);
     this.damageManager.resetPlayer(sessionId);
     this.scoreManager.markRespawned(sessionId);
 
@@ -475,6 +566,7 @@ export class GameRoom extends Room {
     player.isCrouching = false;
     player.isGrounded = false;
     player.isAlive = true;
+    this.vitals.protect(player);
     player.lastProcessedInputSequence = -1;
     if (restoredWeapons) {
       player.equippedWeaponId = restoredWeapons.equippedWeaponId;
@@ -517,12 +609,16 @@ export class GameRoom extends Room {
       this.damageManager.clear();
       this.scoreManager.clear();
       this.matchManager.resetAllReadiness(this.state.players);
-      this.nextSpawnIndex = 0;
+      this.lagCompensator.clear();
+      this.vitals.clear(this.state.players);
+      this.lobbyReturnRemaining = 0;
+      this.state.lobbyReturnAtMs = 0;
+      let spawnIndex = 0;
 
       for (const [sessionId, player] of this.state.players.entries()) {
         const spawn =
-          ARENA_SPAWN_POINTS[this.nextSpawnIndex % ARENA_SPAWN_POINTS.length];
-        this.nextSpawnIndex++;
+          ARENA_SPAWN_POINTS[spawnIndex % ARENA_SPAWN_POINTS.length];
+        spawnIndex++;
 
         const feet = this.playerPhysics?.respawnPlayer(sessionId, spawn) ?? {
           x: spawn.x,
@@ -579,6 +675,103 @@ export class GameRoom extends Room {
     this.state.matchState = result.state;
     this.updateLobbyEligibility();
     return true;
+  }
+
+  private resolveShot(
+    shot: Omit<WeaponShotEvent, "hits">,
+    shooter: PlayerState,
+    isAiming: boolean,
+    viewTick: number | null
+  ): ShotHitResult[] {
+    const { hitDetection, playerPhysics } = this;
+    if (!hitDetection || !playerPhysics) {
+      return [];
+    }
+    const spreadRadians = computeSpreadRadians(WEAPONS[shot.weaponId], {
+      isAiming,
+      isGrounded: shooter.isGrounded,
+      isMoving: shooter.isMoving,
+      isSprinting: shooter.isSprinting,
+      isCrouching: shooter.isCrouching,
+    });
+    return this.lagCompensator.rewindWhile(
+      viewTick,
+      this.state.serverTick,
+      shot.shooterSessionId,
+      playerPhysics,
+      () =>
+        hitDetection.resolveShot(
+          { ...shot, spreadRadians },
+          this.state.players,
+          createShotRng(shot.shotSequence)
+        )
+    );
+  }
+
+  private pickJoinSpawn(sessionId: string): ArenaSpawnConfig {
+    if (this.matchManager.isMatchInProgress()) {
+      return this.respawnManager.selectSpawnPoint(this.state.players, sessionId);
+    }
+    const isFree = (spawn: ArenaSpawnConfig): boolean => {
+      for (const player of this.state.players.values()) {
+        if (
+          Math.hypot(player.positionX - spawn.x, player.positionZ - spawn.z) < 2
+        ) {
+          return false;
+        }
+      }
+      return true;
+    };
+    return ARENA_SPAWN_POINTS.find(isFree) ?? ARENA_SPAWN_POINTS[0];
+  }
+
+  private pickPlayerName(requested: unknown): string {
+    const taken = new Set<string>();
+    for (const player of this.state.players.values()) {
+      taken.add(player.name.toLowerCase());
+    }
+    const base = sanitizePlayerName(requested) || "Rookie";
+    let name = base;
+    for (let n = 2; taken.has(name.toLowerCase()); n++) {
+      name = `${base} ${n}`;
+    }
+    return name;
+  }
+
+  private pickCharacterId(): number {
+    const taken = new Set<number>();
+    for (const player of this.state.players.values()) {
+      taken.add(player.characterId);
+    }
+    let id = 0;
+    while (taken.has(id)) {
+      id++;
+    }
+    return id;
+  }
+
+  private enterFinishedState(): void {
+    this.respawnManager.clear();
+    this.inputBuffer.clear();
+    this.vitals.clear(this.state.players);
+    this.setLobbyReturn(COMBAT_CONFIG.lobbyReturnSeconds);
+    this.shortenLobbyReturnWhenAlone();
+    this.syncMatchSchema();
+  }
+
+  /** Nobody gets stuck on the results screen waiting for a missing vote. */
+  private setLobbyReturn(seconds: number): void {
+    this.lobbyReturnRemaining = seconds;
+    this.state.lobbyReturnAtMs = Date.now() + seconds * 1000;
+  }
+
+  private shortenLobbyReturnWhenAlone(): void {
+    if (
+      this.state.players.size < GAME_CONFIG.minPlayersToStart &&
+      this.lobbyReturnRemaining > COMBAT_CONFIG.lobbyReturnAloneSeconds
+    ) {
+      this.setLobbyReturn(COMBAT_CONFIG.lobbyReturnAloneSeconds);
+    }
   }
 
   private updateLobbyEligibility(): void {

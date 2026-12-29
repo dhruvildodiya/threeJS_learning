@@ -1,4 +1,4 @@
-import { MOVEMENT_CONFIG } from "@combat-zone/game-config";
+import { MOVEMENT_CONFIG, type ShooterStance } from "@combat-zone/game-config";
 import type { MovementInput } from "@combat-zone/shared";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
@@ -331,15 +331,13 @@ export class PlayerController {
     return this.isCrouching;
   }
 
-  getMovementSpreadPenalty(): number {
-    if (!this.isGrounded) {
-      return 0.055;
-    }
-    if (this.horizontalSpeed <= 0.1) {
-      return 0;
-    }
-    const crouchScale = this.isCrouching ? 0.65 : 1.0;
-    return 0.022 * (this.horizontalSpeed / PLAYER_WALK_SPEED) * crouchScale;
+  getStance(): Omit<ShooterStance, "isAiming"> {
+    return {
+      isGrounded: this.isGrounded,
+      isMoving: this.horizontalSpeed > 0.1,
+      isSprinting: this.isSprinting,
+      isCrouching: this.isCrouching,
+    };
   }
 
   getTelemetry(): PlayerTelemetry {

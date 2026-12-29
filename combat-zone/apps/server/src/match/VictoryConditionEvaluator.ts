@@ -28,6 +28,7 @@ export function evaluateMatchResult(
     stats.push(
       Object.freeze({
         sessionId: player.sessionId,
+        ...(player.name ? { name: player.name } : {}),
         kills: player.kills,
         deaths: player.deaths,
         score: player.score,

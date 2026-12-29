@@ -45,6 +45,7 @@ export class ServerDamageManager {
 
     // Aggregate damage per target so multi-pellet weapons apply a single combined update per player
     const damageByTarget = new Map<string, number>();
+    const headshotTargets = new Set<string>();
     for (const hit of hits) {
       if (hit.hitType !== "player") {
         continue;
@@ -52,9 +53,13 @@ export class ServerDamageManager {
       if (hit.targetSessionId === attackerId) {
         continue;
       }
+      if (hit.isHeadshot) {
+        headshotTargets.add(hit.targetSessionId);
+      }
       damageByTarget.set(
         hit.targetSessionId,
-        (damageByTarget.get(hit.targetSessionId) ?? 0) + def.damage
+        (damageByTarget.get(hit.targetSessionId) ?? 0) +
+          Math.round(def.damage * (hit.isHeadshot ? def.headshotMultiplier : 1))
       );
     }
 
@@ -84,6 +89,7 @@ export class ServerDamageManager {
         shotSequence,
         appliedDamage,
         remainingHealth: nextHealth,
+        ...(headshotTargets.has(targetId) ? { isHeadshot: true } : {}),
       });
 
       if (nextHealth <= 0) {
@@ -97,6 +103,7 @@ export class ServerDamageManager {
             eliminatedSessionId: targetId,
             weaponId,
             shotSequence,
+            ...(headshotTargets.has(targetId) ? { isHeadshot: true } : {}),
           });
         }
       }

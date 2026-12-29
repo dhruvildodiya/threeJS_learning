@@ -17,6 +17,8 @@ export const WEAPON_ACTION_RATE_LIMIT_BURST = 10;
 export const WEAPON_ACTION_RATE_LIMIT_PER_SECOND = 15;
 export const FIRE_RATE_LIMIT_BURST = 20;
 export const FIRE_RATE_LIMIT_PER_SECOND = 30;
+/** Shots may arrive this much early (network jitter) without being dropped. */
+const FIRE_JITTER_TOLERANCE_MS = 45;
 const STAND_EYE_HEIGHT = 1.62;
 const CROUCH_EYE_HEIGHT = 1.08;
 
@@ -52,6 +54,8 @@ export type FireResult =
       readonly accepted: true;
       readonly ownerSnapshot: OwnerWeaponStateSnapshot;
       readonly shotEvent: PendingShotEvent;
+      readonly isAiming: boolean;
+      readonly viewTick: number | null;
     }
   | { readonly accepted: false; readonly reason: FireRejectionReason };
 
@@ -107,7 +111,11 @@ export class ServerWeaponStateManager {
     return this.toOwnerSnapshot(state);
   }
 
-  resetPlayer(sessionId: string): OwnerWeaponStateSnapshot | null {
+  /** Refills everything. Mid-match respawns keep the weapon the player had chosen. */
+  resetPlayer(
+    sessionId: string,
+    keepEquippedWeapon = false
+  ): OwnerWeaponStateSnapshot | null {
     const state = this.states.get(sessionId);
     if (!state) {
       return null;
@@ -119,7 +127,9 @@ export class ServerWeaponStateManager {
         reserveAmmo: def.reserveAmmo,
       });
     }
-    state.equippedWeaponId = WEAPON_LIST[0].id;
+    if (!keepEquippedWeapon) {
+      state.equippedWeaponId = WEAPON_LIST[0].id;
+    }
     state.isReloading = false;
     state.reloadRemainingSeconds = 0;
     state.reloadDurationSeconds = 0;
@@ -272,13 +282,17 @@ export class ServerWeaponStateManager {
     if (def.fireMode === "single" && !req.isNewTriggerPress) {
       return { accepted: false, reason: "trigger_not_released" };
     }
-    if (nowMs < state.nextAllowedFireAtMs) {
+    const intervalMs = 60_000 / def.rpm;
+    const toleranceMs = Math.min(FIRE_JITTER_TOLERANCE_MS, intervalMs * 0.6);
+    if (nowMs < state.nextAllowedFireAtMs - toleranceMs) {
       return { accepted: false, reason: "fire_rate_limited" };
     }
 
     ammo.ammoInMagazine = Math.max(0, ammo.ammoInMagazine - 1);
     state.lastAcceptedShotSequence = req.shotSequence;
-    state.nextAllowedFireAtMs = nowMs + 60_000 / def.rpm;
+    // Schedule from when the shot was due, so early arrivals never raise the average rate.
+    state.nextAllowedFireAtMs =
+      Math.max(nowMs, state.nextAllowedFireAtMs) + intervalMs;
 
     const eyeHeight = playerState.isCrouching
       ? CROUCH_EYE_HEIGHT
@@ -310,6 +324,8 @@ export class ServerWeaponStateManager {
       accepted: true,
       ownerSnapshot: this.toOwnerSnapshot(state),
       shotEvent,
+      isAiming: req.isAiming ?? false,
+      viewTick: req.viewTick ?? null,
     };
   }
 

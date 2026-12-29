@@ -3,6 +3,9 @@ import { MovementInputSchema, type MovementInput } from "@combat-zone/shared";
 export const INPUT_RATE_LIMIT_BURST = 30;
 export const INPUT_RATE_LIMIT_PER_SECOND = 90;
 
+/** Longest backlog kept per player (0.5 s); older inputs are dropped. */
+export const MAX_QUEUED_INPUTS = 30;
+
 export type InputRejectionReason =
   | "rate_limited"
   | "invalid_payload"
@@ -24,6 +27,7 @@ interface PlayerBucket {
   lastAcceptedSequence: number | null;
   latestInput: MovementInput | null;
   receivedAtMs: number;
+  readonly queue: MovementInput[];
 }
 
 export class PlayerInputBuffer {
@@ -55,6 +59,10 @@ export class PlayerInputBuffer {
 
     bucket.lastAcceptedSequence = input.sequence;
     bucket.latestInput = input;
+    bucket.queue.push(input);
+    if (bucket.queue.length > MAX_QUEUED_INPUTS) {
+      bucket.queue.shift();
+    }
     bucket.receivedAtMs = nowMs;
 
     return { accepted: true, sequence: input.sequence };
@@ -75,6 +83,11 @@ export class PlayerInputBuffer {
       latestInput: bucket.latestInput,
       receivedAtMs: bucket.receivedAtMs,
     };
+  }
+
+  /** Removes and returns the oldest unprocessed input, so no press is ever skipped. */
+  takeNextInput(sessionId: string): MovementInput | null {
+    return this.buckets.get(sessionId)?.queue.shift() ?? null;
   }
 
   hasPlayer(sessionId: string): boolean {
@@ -98,6 +111,7 @@ export class PlayerInputBuffer {
         lastAcceptedSequence: null,
         latestInput: null,
         receivedAtMs: 0,
+        queue: [],
       };
       this.buckets.set(sessionId, bucket);
     }

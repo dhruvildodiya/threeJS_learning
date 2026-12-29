@@ -4,11 +4,11 @@ export function setupLighting(scene: THREE.Scene): THREE.Group {
   const lightGroup = new THREE.Group();
   lightGroup.name = "ArenaLighting";
 
-  const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.9);
+  const hemiLight = new THREE.HemisphereLight(0xa9c4f5, 0x3b4560, 1.35);
   hemiLight.position.set(0, 25, 0);
   lightGroup.add(hemiLight);
 
-  const keyLight = new THREE.DirectionalLight(0xf8fafc, 1.35);
+  const keyLight = new THREE.DirectionalLight(0xdbe7ff, 2.0);
   keyLight.position.set(18, 28, 14);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(2048, 2048);
@@ -22,7 +22,7 @@ export function setupLighting(scene: THREE.Scene): THREE.Group {
   keyLight.shadow.normalBias = 0.06;
   lightGroup.add(keyLight);
 
-  const cyanFill = new THREE.DirectionalLight(0x38bdf8, 0.45);
+  const cyanFill = new THREE.DirectionalLight(0x5b8dff, 0.55);
   cyanFill.position.set(-20, 12, -16);
   lightGroup.add(cyanFill);
 

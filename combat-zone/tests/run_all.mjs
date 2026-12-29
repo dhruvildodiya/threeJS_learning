@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -21,17 +22,44 @@ const suites = [
   "tests/phase6/test_m66_results.mts",
   "tests/phase6/test_m67_rematch.mts",
   "tests/phase6/test_m68_e2e.mts",
+  "tests/phase7/test_m71_combat_rules.mts",
+  "tests/phase7/test_m72_live_netcode.mts",
+  "tests/phase7/test_m74_atmosphere.mts",
+  "tests/phase7/test_m75_input.mts",
+  "tests/phase7/test_m76_rigged_viewmodel.mts",
+  "tests/phase7/test_m77_weapon_sounds.mts",
 ];
 
-for (const suite of suites) {
-  console.log(`\n=== Running ${suite} ===`);
-  const result = spawnSync(tsxBin, [path.join(rootDir, suite)], {
-    cwd: rootDir,
-    stdio: "inherit",
+// Suites are independent processes, so run a few side by side.
+const concurrency = Math.min(4, Math.max(1, os.availableParallelism() - 1));
+
+function runSuite(suite) {
+  return new Promise((resolve) => {
+    const child = spawn(tsxBin, [path.join(rootDir, suite)], { cwd: rootDir });
+    let output = "";
+    child.stdout.on("data", (chunk) => (output += chunk));
+    child.stderr.on("data", (chunk) => (output += chunk));
+    child.on("error", (error) => resolve({ ok: false, output: String(error) }));
+    child.on("close", (code) => resolve({ ok: code === 0, output }));
   });
-  if (result.status !== 0) {
-    process.exit(result.status ?? 1);
-  }
 }
 
+const failed = [];
+const queue = [...suites];
+await Promise.all(
+  Array.from({ length: concurrency }, async () => {
+    for (let suite = queue.shift(); suite; suite = queue.shift()) {
+      const { ok, output } = await runSuite(suite);
+      console.log(`\n=== ${suite} ===\n${output.trimEnd()}`);
+      if (!ok) {
+        failed.push(suite);
+      }
+    }
+  })
+);
+
+if (failed.length > 0) {
+  console.error(`\nFAILED: ${failed.join(", ")}`);
+  process.exit(1);
+}
 console.log(`\nAll ${suites.length} test suites PASSED.`);

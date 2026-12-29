@@ -6,12 +6,25 @@ import {
   SERVER_FIXED_TIMESTEP,
   type ServerPhysicsWorld,
 } from "./ServerPhysicsWorld.js";
-import type { ServerPlayerPhysics } from "./ServerPlayerPhysics.js";
+import type {
+  ServerPlayerBody,
+  ServerPlayerPhysics,
+} from "./ServerPlayerPhysics.js";
 
 const MAX_SIMULATION_DELTA = 0.1;
 const MAX_STEPS_PER_TICK = 4;
 const MAX_FALL_SPEED = -30.0;
 const GROUND_STICK_VELOCITY = -0.5;
+/**
+ * Each player may simulate one input per server tick. Unused steps bank up to
+ * MAX_STEP_BUDGET so a network hiccup can catch up, while the small surplus only
+ * absorbs clock drift. This also stops clients moving faster by sending more inputs.
+ */
+const STEP_BUDGET_PER_TICK = 1.03;
+const MAX_STEP_BUDGET = 12;
+const MAX_INPUTS_PER_TICK = 4;
+/** Ticks without input before the server stops waiting and idles the player. */
+const STARVATION_TICKS = 12;
 
 interface PlayerMotionState {
   verticalVelocity: number;
@@ -25,6 +38,8 @@ interface PlayerMotionState {
   isMoving: boolean;
   isSprinting: boolean;
   lastProcessedInputSequence: number;
+  stepBudget: number;
+  starvedTicks: number;
 }
 
 export class ServerMovementController {
@@ -54,6 +69,8 @@ export class ServerMovementController {
       isMoving: false,
       isSprinting: false,
       lastProcessedInputSequence: -1,
+      stepBudget: 0,
+      starvedTicks: STARVATION_TICKS,
     });
   }
 
@@ -117,102 +134,46 @@ export class ServerMovementController {
         continue;
       }
 
-      const stored = inputBuffer.getPlayerInput(sessionId);
-      if (
-        stored &&
-        stored.latestInput.sequence > motion.lastProcessedInputSequence
-      ) {
-        motion.lastProcessedInputSequence = stored.latestInput.sequence;
+      motion.stepBudget = Math.min(
+        MAX_STEP_BUDGET,
+        motion.stepBudget + STEP_BUDGET_PER_TICK
+      );
+
+      let processed = 0;
+      while (motion.stepBudget >= 1 && processed < MAX_INPUTS_PER_TICK) {
+        const input = inputBuffer.takeNextInput(sessionId);
+        if (!input) {
+          break;
+        }
+        this.simulateInput(body, motion, input, fixedDt);
+        motion.lastProcessedInputSequence = input.sequence;
+        motion.stepBudget -= 1;
+        processed++;
       }
 
-      const input: MovementInput = stored
-        ? stored.latestInput
-        : {
+      if (processed > 0) {
+        motion.starvedTicks = 0;
+      } else if (motion.starvedTicks < STARVATION_TICKS) {
+        motion.starvedTicks++;
+      } else if (motion.stepBudget >= 1) {
+        // Client went silent: stand still (but keep falling) instead of running on.
+        motion.stepBudget -= 1;
+        this.simulateInput(
+          body,
+          motion,
+          {
             sequence: 0,
             forward: 0,
             right: 0,
             yaw: motion.yaw,
             pitch: motion.pitch,
             isSprinting: false,
-            isCrouching: false,
+            isCrouching: body.isCrouching,
             jump: false,
-          };
-
-      this.playerPhysics.updateCrouch(body, input.isCrouching);
-
-      const fwdX = -Math.sin(input.yaw);
-      const fwdZ = -Math.cos(input.yaw);
-      const rightX = Math.cos(input.yaw);
-      const rightZ = -Math.sin(input.yaw);
-
-      let moveX = fwdX * input.forward + rightX * input.right;
-      let moveZ = fwdZ * input.forward + rightZ * input.right;
-      const lenSq = moveX * moveX + moveZ * moveZ;
-      const hasInput = lenSq > 0.0001;
-
-      if (hasInput) {
-        const len = Math.sqrt(lenSq);
-        moveX /= len;
-        moveZ /= len;
-      } else {
-        moveX = 0;
-        moveZ = 0;
+          },
+          fixedDt
+        );
       }
-
-      const isSprinting =
-        !body.isCrouching && input.isSprinting && input.forward > 0;
-      const speed = body.isCrouching
-        ? MOVEMENT_CONFIG.crouchSpeed
-        : isSprinting
-          ? MOVEMENT_CONFIG.sprintSpeed
-          : MOVEMENT_CONFIG.walkSpeed;
-
-      const jumpPressedNow = input.jump && !motion.wasJumpPressed;
-      motion.wasJumpPressed = input.jump;
-
-      if (motion.isGrounded && jumpPressedNow) {
-        motion.verticalVelocity = MOVEMENT_CONFIG.jumpImpulse;
-        motion.isGrounded = false;
-      } else if (motion.isGrounded && motion.verticalVelocity < 0) {
-        motion.verticalVelocity = GROUND_STICK_VELOCITY;
-      }
-
-      motion.verticalVelocity = Math.max(
-        MAX_FALL_SPEED,
-        motion.verticalVelocity + MOVEMENT_CONFIG.gravityY * fixedDt
-      );
-
-      const desiredTranslation = {
-        x: moveX * speed * fixedDt,
-        y: motion.verticalVelocity * fixedDt,
-        z: moveZ * speed * fixedDt,
-      };
-
-      body.characterController.computeColliderMovement(
-        body.collider,
-        desiredTranslation
-      );
-      const corrected = body.characterController.computedMovement();
-      const currentPos = body.rigidBody.translation();
-
-      body.rigidBody.setNextKinematicTranslation({
-        x: currentPos.x + corrected.x,
-        y: currentPos.y + corrected.y,
-        z: currentPos.z + corrected.z,
-      });
-
-      const invDt = fixedDt > 0 ? 1 / fixedDt : 0;
-      const vx = corrected.x * invDt;
-      const vy = corrected.y * invDt;
-      const vz = corrected.z * invDt;
-      motion.velocityX = Math.abs(vx) < 0.02 ? 0 : vx;
-      motion.velocityY = Math.abs(vy) < 0.02 ? 0 : vy;
-      motion.velocityZ = Math.abs(vz) < 0.02 ? 0 : vz;
-      motion.isGrounded = body.characterController.computedGrounded();
-      motion.yaw = input.yaw;
-      motion.pitch = input.pitch;
-      motion.isMoving = hasInput;
-      motion.isSprinting = hasInput && isSprinting;
     }
 
     this.physicsWorld.step();
@@ -259,5 +220,94 @@ export class ServerMovementController {
           motion.lastProcessedInputSequence;
       }
     }
+  }
+
+  private simulateInput(
+    body: ServerPlayerBody,
+    motion: PlayerMotionState,
+    input: MovementInput,
+    fixedDt: number
+  ): void {
+    this.playerPhysics.updateCrouch(body, input.isCrouching);
+
+    const fwdX = -Math.sin(input.yaw);
+    const fwdZ = -Math.cos(input.yaw);
+    const rightX = Math.cos(input.yaw);
+    const rightZ = -Math.sin(input.yaw);
+
+    let moveX = fwdX * input.forward + rightX * input.right;
+    let moveZ = fwdZ * input.forward + rightZ * input.right;
+    const lenSq = moveX * moveX + moveZ * moveZ;
+    const hasInput = lenSq > 0.0001;
+
+    if (hasInput) {
+      const len = Math.sqrt(lenSq);
+      moveX /= len;
+      moveZ /= len;
+    } else {
+      moveX = 0;
+      moveZ = 0;
+    }
+
+    const isSprinting =
+      !body.isCrouching && input.isSprinting && input.forward > 0;
+    const speed = body.isCrouching
+      ? MOVEMENT_CONFIG.crouchSpeed
+      : isSprinting
+        ? MOVEMENT_CONFIG.sprintSpeed
+        : MOVEMENT_CONFIG.walkSpeed;
+
+    const jumpPressedNow = input.jump && !motion.wasJumpPressed;
+    motion.wasJumpPressed = input.jump;
+
+    if (motion.isGrounded && jumpPressedNow) {
+      motion.verticalVelocity = MOVEMENT_CONFIG.jumpImpulse;
+      motion.isGrounded = false;
+    } else if (motion.isGrounded && motion.verticalVelocity < 0) {
+      motion.verticalVelocity = GROUND_STICK_VELOCITY;
+    }
+
+    motion.verticalVelocity = Math.max(
+      MAX_FALL_SPEED,
+      motion.verticalVelocity + MOVEMENT_CONFIG.gravityY * fixedDt
+    );
+
+    const desiredTranslation = {
+      x: moveX * speed * fixedDt,
+      y: motion.verticalVelocity * fixedDt,
+      z: moveZ * speed * fixedDt,
+    };
+
+    body.characterController.computeColliderMovement(
+      body.collider,
+      desiredTranslation,
+      // Players never block each other: clients cannot predict those collisions.
+      this.physicsWorld.rapier.QueryFilterFlags.EXCLUDE_KINEMATIC
+    );
+    const corrected = body.characterController.computedMovement();
+    const currentPos = body.rigidBody.translation();
+
+    const nextPos = {
+      x: currentPos.x + corrected.x,
+      y: currentPos.y + corrected.y,
+      z: currentPos.z + corrected.z,
+    };
+    // Applied immediately because several inputs may run within one tick.
+    body.rigidBody.setTranslation(nextPos, true);
+    body.rigidBody.setNextKinematicTranslation(nextPos);
+    this.physicsWorld.world.propagateModifiedBodyPositionsToColliders();
+
+    const invDt = fixedDt > 0 ? 1 / fixedDt : 0;
+    const vx = corrected.x * invDt;
+    const vy = corrected.y * invDt;
+    const vz = corrected.z * invDt;
+    motion.velocityX = Math.abs(vx) < 0.02 ? 0 : vx;
+    motion.velocityY = Math.abs(vy) < 0.02 ? 0 : vy;
+    motion.velocityZ = Math.abs(vz) < 0.02 ? 0 : vz;
+    motion.isGrounded = body.characterController.computedGrounded();
+    motion.yaw = input.yaw;
+    motion.pitch = input.pitch;
+    motion.isMoving = hasInput;
+    motion.isSprinting = hasInput && isSprinting;
   }
 }

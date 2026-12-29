@@ -1,8 +1,11 @@
-import { WEAPONS, type WeaponId } from "@combat-zone/game-config";
+import { COMBAT_CONFIG, WEAPONS, type WeaponId } from "@combat-zone/game-config";
 import type { ShotHitResult } from "@combat-zone/shared";
 import type { PlayerState } from "../rooms/schema/GameRoomState.js";
 import type { ServerPhysicsWorld } from "../physics/ServerPhysicsWorld.js";
-import type { ServerPlayerPhysics } from "../physics/ServerPlayerPhysics.js";
+import {
+  SERVER_PLAYER_RADIUS,
+  type ServerPlayerPhysics,
+} from "../physics/ServerPlayerPhysics.js";
 
 export interface ShotRaySpec {
   readonly shooterSessionId: string;
@@ -14,6 +17,8 @@ export interface ShotRaySpec {
   readonly dirX: number;
   readonly dirY: number;
   readonly dirZ: number;
+  /** Overrides the weapon's hip-fire spread (aiming, movement). */
+  readonly spreadRadians?: number;
 }
 
 export class ServerHitDetection {
@@ -81,26 +86,25 @@ export class ServerHitDetection {
     const uy = rz * fx - rx * fz;
     const uz = rx * fy - ry * fx;
 
+    const spread = shot.spreadRadians ?? def.spreadRadians;
     const results: ShotHitResult[] = [];
-    const filterPredicate = (collider: { handle: number }): boolean => {
-      const targetId = this.colliderToPlayer.get(collider.handle);
-      if (targetId === undefined) {
-        return true;
-      }
-      if (targetId === shot.shooterSessionId) {
-        return false;
-      }
-      return players.get(targetId)?.isAlive ?? false;
-    };
+    const isArena = (collider: { handle: number }): boolean =>
+      !this.colliderToPlayer.has(collider.handle);
+    const targets = [...this.colliderToPlayer.values()].flatMap((id) => {
+      const body = this.playerPhysics.getPlayer(id);
+      return id !== shot.shooterSessionId && players.get(id)?.isAlive && body
+        ? [{ id, collider: body.collider }]
+        : [];
+    });
 
     for (let pelletIndex = 0; pelletIndex < def.pellets; pelletIndex++) {
       let dx = fx;
       let dy = fy;
       let dz = fz;
 
-      if (def.spreadRadians > 0) {
+      if (spread > 0) {
         const angle = rng() * Math.PI * 2;
-        const radius = Math.sqrt(rng()) * def.spreadRadians;
+        const radius = Math.sqrt(rng()) * spread;
         const cosA = Math.cos(angle) * radius;
         const sinA = Math.sin(angle) * radius;
         dx += rx * cosA + ux * sinA;
@@ -113,7 +117,7 @@ export class ServerHitDetection {
       }
 
       const ray = new rapier.Ray(origin, { x: dx, y: dy, z: dz });
-      const hit = world.castRayAndGetNormal(
+      const arenaHit = world.castRayAndGetNormal(
         ray,
         def.maxRange,
         true,
@@ -121,8 +125,23 @@ export class ServerHitDetection {
         undefined,
         shooterBody?.collider,
         undefined,
-        filterPredicate
+        isArena
       );
+      // Players are cast one by one: world queries use a search tree that only
+      // refreshes on step(), so they cannot see lag-compensated positions.
+      let hit: { timeOfImpact: number; normal: typeof origin } | null = arenaHit;
+      let targetId: string | undefined;
+      for (const target of targets) {
+        const playerHit = target.collider.castRayAndGetNormal(
+          ray,
+          hit?.timeOfImpact ?? def.maxRange,
+          true
+        );
+        if (playerHit) {
+          hit = playerHit;
+          targetId = target.id;
+        }
+      }
 
       if (!hit) {
         results.push({
@@ -143,7 +162,6 @@ export class ServerHitDetection {
       const positionX = origin.x + dx * toi;
       const positionY = origin.y + dy * toi;
       const positionZ = origin.z + dz * toi;
-      const targetId = this.colliderToPlayer.get(hit.collider.handle);
 
       if (targetId !== undefined) {
         results.push({
@@ -153,6 +171,7 @@ export class ServerHitDetection {
           pelletIndex,
           hitType: "player",
           targetSessionId: targetId,
+          isHeadshot: this.isHeadshot(targetId, positionY),
           positionX,
           positionY,
           positionZ,
@@ -180,5 +199,15 @@ export class ServerHitDetection {
     }
 
     return results;
+  }
+
+  private isHeadshot(targetId: string, hitY: number): boolean {
+    const body = this.playerPhysics.getPlayer(targetId);
+    if (!body) {
+      return false;
+    }
+    const top =
+      body.rigidBody.translation().y + body.halfHeight + SERVER_PLAYER_RADIUS;
+    return hitY >= top - COMBAT_CONFIG.headZoneHeight;
   }
 }

@@ -196,6 +196,16 @@ export class TrainingTarget {
     this.collider.setEnabled(true);
   }
 
+  /** Dummies exist only in practice; the server knows nothing about them. */
+  setActive(active: boolean): void {
+    if (active) {
+      this.respawn();
+      return;
+    }
+    this.group.visible = false;
+    this.collider.setEnabled(false);
+  }
+
   getCenterPosition(): THREE.Vector3 {
     return this.centerPosition;
   }

@@ -1,20 +1,41 @@
 import type { PlayerStateSnapshot } from "@combat-zone/shared";
 import * as THREE from "three";
+import { createSoftTexture } from "../weapons/ImpactParticles";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 import { disposeObject3D } from "../engine/disposal";
 import {
   DEFAULT_INTERPOLATION_DELAY_MS,
   RemoteSnapshotBuffer,
+  type InterpolatedRemoteState,
   type RemotePlayerDiagnostics,
 } from "./RemoteSnapshotBuffer";
 
-type AnimKey = "idle" | "walk" | "run" | "death";
+type AnimKey = "idle" | "run" | "death";
+
+const STRIDE_METERS = 1.9;
+/** The Run_Shoot clip covers roughly this much ground per second. */
+const RUN_CLIP_SPEED = 5.5;
+
+const HELD_WEAPON_SCALE = 0.36;
+
+type FootstepCallback = (
+  position: THREE.Vector3,
+  isSprinting: boolean
+) => void;
 
 export class RemotePlayer {
   readonly sessionId: string;
   private readonly scene: THREE.Scene;
-  private readonly rootGroup: THREE.Group;
+  private readonly rootGroup = new THREE.Group();
+  private readonly blobShadow: THREE.Mesh;
+  private readonly weaponMount = new THREE.Group();
+  private readonly weaponModels: ReadonlyMap<string, THREE.Object3D>;
+  private readonly handPosition = new THREE.Vector3();
+  private handBone: THREE.Object3D | null = null;
+  private heldWeaponId: string | null = null;
+  private strideDistance = 0;
+  private isProtected = false;
   private readonly snapshotBuffer: RemoteSnapshotBuffer;
   private readonly mixer: THREE.AnimationMixer | null = null;
   private readonly actions = new Map<AnimKey, THREE.AnimationAction>();
@@ -27,13 +48,17 @@ export class RemotePlayer {
     sessionId: string,
     accentColor: number,
     sourceGltf: GLTF | null,
+    weaponModels: ReadonlyMap<string, THREE.Object3D>,
     interpolationDelayMs: number = DEFAULT_INTERPOLATION_DELAY_MS
   ) {
     this.scene = scene;
+    this.weaponModels = weaponModels;
+    this.weaponMount.name = "HeldWeapon";
+    this.weaponMount.position.set(0.16, 1.3, -0.35);
+    this.rootGroup.add(this.weaponMount);
     this.sessionId = sessionId;
     this.snapshotBuffer = new RemoteSnapshotBuffer(interpolationDelayMs);
 
-    this.rootGroup = new THREE.Group();
     this.rootGroup.name = `RemotePlayer_${sessionId}`;
 
     if (sourceGltf) {
@@ -54,6 +79,7 @@ export class RemotePlayer {
       });
 
       this.rootGroup.add(model);
+      this.handBone = model.getObjectByName("WristR") ?? null;
 
       if (sourceGltf.animations.length > 0) {
         this.mixer = new THREE.AnimationMixer(model);
@@ -75,6 +101,22 @@ export class RemotePlayer {
     indicator.position.y = 0.03;
     this.rootGroup.add(indicator);
 
+    this.blobShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.25, 1.25),
+      new THREE.MeshBasicMaterial({
+        map: createSoftTexture([
+          [0, "rgba(0,0,0,0.75)"],
+          [0.45, "rgba(0,0,0,0.42)"],
+          [1, "rgba(0,0,0,0)"],
+        ]),
+        transparent: true,
+        depthWrite: false,
+      })
+    );
+    this.blobShadow.rotation.x = -Math.PI / 2;
+    this.blobShadow.position.y = 0.02;
+    this.rootGroup.add(this.blobShadow);
+
     this.scene.add(this.rootGroup);
   }
 
@@ -85,6 +127,9 @@ export class RemotePlayer {
     if (this.isDisposed) {
       return;
     }
+
+    this.holdWeapon(snapshot.equippedWeaponId);
+    this.isProtected = snapshot.isSpawnProtected;
 
     const result = this.snapshotBuffer.push(snapshot, nowMs);
     if (!result.snapped) {
@@ -104,7 +149,11 @@ export class RemotePlayer {
     );
   }
 
-  update(deltaSeconds: number, nowMs: number = performance.now()): void {
+  update(
+    deltaSeconds: number,
+    nowMs: number = performance.now(),
+    onFootstep: FootstepCallback | null = null
+  ): void {
     if (this.isDisposed) {
       return;
     }
@@ -122,9 +171,21 @@ export class RemotePlayer {
         interpolated.isMoving,
         false
       );
+      this.weaponMount.rotation.x = interpolated.pitch;
+      this.updateLocomotion(interpolated, deltaSeconds, onFootstep);
+      this.blobShadow.visible = interpolated.isGrounded;
+      // Blink while spawn-protected so shooters know hits will not count.
+      this.rootGroup.visible =
+        !this.isProtected || Math.floor(nowMs / 90) % 2 === 0;
     }
 
     this.mixer?.update(deltaSeconds);
+    if (this.handBone) {
+      this.handBone.getWorldPosition(this.handPosition);
+      this.weaponMount.position.copy(
+        this.rootGroup.worldToLocal(this.handPosition)
+      );
+    }
 
     const diffY = this.targetScaleY - this.rootGroup.scale.y;
     if (Math.abs(diffY) > 0.005) {
@@ -147,6 +208,8 @@ export class RemotePlayer {
     this.mixer?.stopAllAction();
     this.actions.clear();
     this.scene.remove(this.rootGroup);
+    // Weapon geometry is shared by all players and owned by the manager.
+    this.weaponMount.clear();
     disposeObject3D(this.rootGroup);
   }
 
@@ -163,7 +226,7 @@ export class RemotePlayer {
   ): void {
     this.rootGroup.position.set(positionX, positionY, positionZ);
     this.rootGroup.rotation.y = yaw;
-    this.rootGroup.visible = isAlive;
+    this.weaponMount.visible = isAlive;
     this.targetScaleY = isCrouching ? 0.72 : 1.0;
 
     if (snapScale) {
@@ -172,13 +235,56 @@ export class RemotePlayer {
 
     if (!isAlive) {
       this.playAnimation("death");
-    } else if (isSprinting) {
+    } else if (isMoving || isSprinting) {
       this.playAnimation("run");
-    } else if (isMoving) {
-      this.playAnimation("walk");
     } else {
       this.playAnimation("idle");
     }
+  }
+
+  private updateLocomotion(
+    state: InterpolatedRemoteState,
+    deltaSeconds: number,
+    onFootstep: FootstepCallback | null
+  ): void {
+    const speed = Math.hypot(state.velocityX, state.velocityZ);
+    // Backpedalling plays the run cycle in reverse.
+    const forward =
+      -Math.sin(state.yaw) * state.velocityX -
+      Math.cos(state.yaw) * state.velocityZ;
+    const direction = forward < -0.5 ? -1 : 1;
+    this.actions
+      .get("run")
+      ?.setEffectiveTimeScale(
+        direction * Math.max(0.45, speed / RUN_CLIP_SPEED)
+      );
+
+    // Crouch-walking is silent, so sneaking up on someone works.
+    if (!state.isAlive || !state.isGrounded || state.isCrouching || speed < 1) {
+      this.strideDistance = 0;
+      return;
+    }
+    this.strideDistance += speed * deltaSeconds;
+    if (this.strideDistance >= STRIDE_METERS) {
+      this.strideDistance = 0;
+      onFootstep?.(this.rootGroup.position, state.isSprinting);
+    }
+  }
+
+  private holdWeapon(weaponId: string): void {
+    if (this.heldWeaponId === weaponId) {
+      return;
+    }
+    this.heldWeaponId = weaponId;
+    this.weaponMount.clear();
+    const source = this.weaponModels.get(weaponId);
+    if (!source) {
+      return;
+    }
+    const model = source.clone(true);
+    model.rotation.y = Math.PI / 2;
+    model.scale.setScalar(HELD_WEAPON_SCALE);
+    this.weaponMount.add(model);
   }
 
   private bindAnimations(clips: readonly THREE.AnimationClip[]): void {
@@ -195,16 +301,12 @@ export class RemotePlayer {
       return undefined;
     };
 
-    const idleClip = findClip(["Idle_Gun", "Idle", "Idle_Neutral"]);
-    const walkClip = findClip(["Walk"]);
+    const idleClip = findClip(["Idle_Gun_Pointing", "Idle_Gun", "Idle"]);
     const runClip = findClip(["Run_Shoot", "Run"]);
     const deathClip = findClip(["Death"]);
 
     if (idleClip) {
       this.actions.set("idle", this.mixer.clipAction(idleClip));
-    }
-    if (walkClip) {
-      this.actions.set("walk", this.mixer.clipAction(walkClip));
     }
     if (runClip) {
       this.actions.set("run", this.mixer.clipAction(runClip));

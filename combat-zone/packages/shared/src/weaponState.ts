@@ -41,6 +41,9 @@ export const WeaponFireRequestSchema = z
     yaw: z.number().finite().min(-Math.PI).max(Math.PI),
     pitch: z.number().finite().min(CAMERA_MIN_PITCH).max(CAMERA_MAX_PITCH),
     isNewTriggerPress: z.boolean(),
+    isAiming: z.boolean().optional(),
+    /** Server tick the shooter was looking at (remote players are drawn in the past). */
+    viewTick: z.number().finite().min(0).optional(),
   })
   .strict();
 
@@ -56,6 +59,7 @@ export interface ShotHitBase {
 export interface PlayerShotHitResult extends ShotHitBase {
   readonly hitType: "player";
   readonly targetSessionId: string;
+  readonly isHeadshot?: boolean;
   readonly positionX: number;
   readonly positionY: number;
   readonly positionZ: number;
@@ -109,6 +113,7 @@ export interface PlayerDamagedEvent {
   readonly shotSequence: number;
   readonly appliedDamage: number;
   readonly remainingHealth: number;
+  readonly isHeadshot?: boolean;
   readonly sourceX?: number;
   readonly sourceZ?: number;
 }
@@ -118,6 +123,10 @@ export interface ShotHitConfirmedEvent {
   readonly shotSequence: number;
   readonly hitCount: number;
   readonly eliminated: boolean;
+  readonly damage?: number;
+  readonly isHeadshot?: boolean;
+  /** Where the first bullet landed on the enemy. */
+  readonly hitPoint?: { readonly x: number; readonly y: number; readonly z: number };
 }
 
 export interface PlayerEliminatedEvent {
@@ -126,6 +135,7 @@ export interface PlayerEliminatedEvent {
   readonly weaponId: WeaponIdContract;
   readonly shotSequence: number;
   readonly respawnDelaySeconds?: number;
+  readonly isHeadshot?: boolean;
 }
 
 export interface PlayerRespawnedEvent {

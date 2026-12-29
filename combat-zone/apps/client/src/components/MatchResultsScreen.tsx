@@ -4,6 +4,7 @@ import {
   buildResultsLeaderboardRows,
   resolveMatchResultHeader,
 } from "../players/matchResultsUtils";
+import { estimateServerNow } from "../players/serverClock";
 import { ResultsLeaderboard } from "./ResultsLeaderboard";
 
 export interface MatchResultsScreenProps {
@@ -14,6 +15,8 @@ export interface MatchResultsScreenProps {
   readonly canRematch?: boolean;
   readonly localHasVotedRematch?: boolean;
   readonly onRematchVote?: (vote: boolean) => void;
+  readonly lobbyReturnAtMs?: number;
+  readonly onLeave?: () => void;
 }
 
 const VARIANT_CLASSES = {
@@ -31,6 +34,8 @@ export function MatchResultsScreen({
   canRematch = false,
   localHasVotedRematch = false,
   onRematchVote,
+  lobbyReturnAtMs = 0,
+  onLeave,
 }: MatchResultsScreenProps) {
   const [pendingVote, setPendingVote] = useState<boolean | null>(null);
   const pendingTimerRef = useRef<number | null>(null);
@@ -61,6 +66,20 @@ export function MatchResultsScreen({
       }
     };
   }, []);
+
+  const [returnSeconds, setReturnSeconds] = useState(0);
+  useEffect(() => {
+    if (lobbyReturnAtMs <= 0) {
+      return;
+    }
+    const update = () =>
+      setReturnSeconds(
+        Math.max(0, Math.ceil((lobbyReturnAtMs - estimateServerNow()) / 1000))
+      );
+    update();
+    const timer = window.setInterval(update, 250);
+    return () => window.clearInterval(timer);
+  }, [lobbyReturnAtMs]);
 
   const header = useMemo(
     () => resolveMatchResultHeader(matchResult, localSessionId),
@@ -127,6 +146,14 @@ export function MatchResultsScreen({
                 <span className="match-results-vote-status">
                   Waiting for players
                 </span>
+              )}
+              <span className="match-results-vote-status">
+                Lobby in {returnSeconds}s
+              </span>
+              {onLeave && (
+                <button type="button" className="menu-link" onClick={onLeave}>
+                  Leave
+                </button>
               )}
             </div>
 
