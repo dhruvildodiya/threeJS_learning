@@ -40,7 +40,7 @@ function makeSnapshot(
   return {
     sessionId: id,
     name: id,
-    characterId: "",
+    characterId: 0,
     joinedAt,
     positionX: 0,
     positionY: 0,
