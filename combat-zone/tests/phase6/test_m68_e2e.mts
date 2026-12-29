@@ -15,7 +15,6 @@ import { ServerMovementController } from "../../apps/server/dist/physics/ServerM
 import { ServerPhysicsWorld } from "../../apps/server/dist/physics/ServerPhysicsWorld.js";
 import { ServerPlayerPhysics } from "../../apps/server/dist/physics/ServerPlayerPhysics.js";
 import { GameRoom } from "../../apps/server/dist/rooms/GameRoom.js";
-import { PlayerState } from "../../apps/server/dist/rooms/schema/GameRoomState.js";
 import { ServerDamageManager } from "../../apps/server/dist/weapons/ServerDamageManager.js";
 import { ServerHitDetection } from "../../apps/server/dist/weapons/ServerHitDetection.js";
 import { ServerRespawnManager } from "../../apps/server/dist/weapons/ServerRespawnManager.js";

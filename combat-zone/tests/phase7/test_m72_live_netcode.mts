@@ -168,7 +168,7 @@ async function joining() {
   const a = await join(null, "Neo");
   const b = await join(a.roomId, "neo");
   await b.leave();
-  const others = [];
+  const others: any[] = [];
   for (const name of ["neo", "<Trinity>", ""]) {
     others.push(await join(a.roomId, name));
   }

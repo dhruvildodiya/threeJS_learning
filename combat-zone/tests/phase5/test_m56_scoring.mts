@@ -39,6 +39,8 @@ function makeSnapshot(
 ): PlayerStateSnapshot {
   return {
     sessionId: id,
+    name: id,
+    characterId: "",
     joinedAt,
     positionX: 0,
     positionY: 0,
@@ -55,6 +57,9 @@ function makeSnapshot(
     isCrouching: false,
     isGrounded: true,
     isAlive: true,
+    isSpawnProtected: false,
+    isReady: false,
+    rematchVote: false,
     lastProcessedInputSequence: -1,
     equippedWeaponId: "pulse_rifle",
     isReloading: false,
