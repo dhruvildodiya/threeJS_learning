@@ -22,7 +22,6 @@ export type ReconcileReason =
   | "initial_spawn"
   | "respawn"
   | "dead"
-  | "outdated"
   | "negligible"
   | "reconciled";
 
@@ -67,18 +66,6 @@ export class PredictionReconciler {
     controller: ReconcilableController,
     fixedDt: number
   ): ReconcileOutcome {
-    if (
-      this.hasInitialServerState &&
-      snapshot.lastProcessedInputSequence < this.lastAcknowledgedSequence
-    ) {
-      return {
-        applied: false,
-        reason: "outdated",
-        errorDistance: this.lastPredictionError,
-        replayedCount: 0,
-      };
-    }
-
     if (!this.hasInitialServerState) {
       this.hasInitialServerState = true;
       this.wasServerAlive = snapshot.isAlive;
@@ -148,7 +135,12 @@ export class PredictionReconciler {
       };
     }
 
-    if (!this.wasServerAlive && snapshot.isAlive) {
+    // The server starts counting inputs again with every life. Updates arrive in
+    // order, so a lower count means a new life even if the death was missed.
+    const isNewLife =
+      !this.wasServerAlive ||
+      snapshot.lastProcessedInputSequence < this.lastAcknowledgedSequence;
+    if (isNewLife) {
       this.wasServerAlive = true;
       this.pendingInputs.clear();
       this.lastAcknowledgedSequence = snapshot.lastProcessedInputSequence;
