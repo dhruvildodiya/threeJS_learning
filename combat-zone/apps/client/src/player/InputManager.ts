@@ -20,6 +20,19 @@ export interface WeaponInputState {
   reloadRequested: boolean;
 }
 
+/** What the on-screen controls of phones and tablets can do. */
+export interface TouchInput {
+  /** Both from -1 to 1. */
+  move(strafe: number, forward: number, sprint: boolean): void;
+  /** Turns the view; finger movement in pixels. */
+  look(deltaX: number, deltaY: number): void;
+  press(action: TouchAction): void;
+  release(action: TouchAction): void;
+  selectWeapon(slot: number): void;
+}
+
+export type TouchAction = "fire" | "aim" | "jump" | "crouch" | "reload";
+
 /** Slot number, or a relative request resolved by the engine. */
 export type WeaponSlotRequest = number | "next" | "previous" | "last";
 
@@ -34,6 +47,9 @@ const WEAPON_ACTIONS = [
 
 /** Sprint released sooner than this is a tap, which keeps it on. */
 const SPRINT_TAP_MS = 250;
+
+/** A thumb has far less room to travel than a mouse. */
+const TOUCH_LOOK_SCALE = 2.4;
 
 export class InputManager {
   private readonly canvas: HTMLCanvasElement;
@@ -58,6 +74,38 @@ export class InputManager {
   private lastWheelAtMs = 0;
   private onPointerLockChangeCallback?: (locked: boolean) => void;
   private isDisposed = false;
+  /** Phones cannot lock a pointer, so taking control is only a flag there. */
+  private isTouchMode = false;
+  private readonly touchHeld = new Set<TouchAction>();
+  private touchMove = { strafe: 0, forward: 0, sprint: false };
+
+  readonly touch: TouchInput = {
+    move: (strafe, forward, sprint) => {
+      this.touchMove = { strafe, forward, sprint };
+    },
+    look: (deltaX, deltaY) => {
+      if (this.pointerLocked) {
+        this.mouseDeltaX += deltaX * TOUCH_LOOK_SCALE;
+        this.mouseDeltaY += deltaY * TOUCH_LOOK_SCALE;
+      }
+    },
+    press: (action) => {
+      this.touchHeld.add(action);
+      if (action === "jump") {
+        this.jumpQueued = this.pointerLocked;
+      } else if (action === "fire") {
+        this.fireJustPressed = true;
+      } else if (action === "reload") {
+        this.reloadRequested = true;
+      }
+    },
+    release: (action) => {
+      this.touchHeld.delete(action);
+    },
+    selectWeapon: (slot) => {
+      this.requestedWeaponSlot = slot;
+    },
+  };
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -70,6 +118,7 @@ export class InputManager {
     window.addEventListener("keyup", this.handleKeyUp);
     window.addEventListener("blur", this.handleWindowBlur);
     document.addEventListener("pointerlockchange", this.handlePointerLockChange);
+    document.addEventListener("visibilitychange", this.handleVisibilityChange);
     document.addEventListener("mousemove", this.handleMouseMove);
     this.canvas.addEventListener("mousedown", this.handleMouseDown);
     this.canvas.addEventListener("contextmenu", this.handleContextMenu);
@@ -81,8 +130,18 @@ export class InputManager {
     this.bindings = bindings;
   }
 
+  setTouchMode(isTouchMode: boolean): void {
+    if (this.isTouchMode !== isTouchMode) {
+      this.exitPointerLock();
+      this.isTouchMode = isTouchMode;
+    }
+  }
+
   private isHeld(action: Action): boolean {
-    return this.pressedKeys.has(this.bindings[action]);
+    return (
+      this.pressedKeys.has(this.bindings[action]) ||
+      this.touchHeld.has(action as TouchAction)
+    );
   }
 
   isPointerLocked(): boolean {
@@ -93,12 +152,18 @@ export class InputManager {
     if (this.isDisposed || document.pointerLockElement === this.canvas) {
       return;
     }
+    if (this.isTouchMode) {
+      this.setLocked(true);
+      return;
+    }
     // Browsers refuse for about a second after Esc; the menu stays up to retry.
     Promise.resolve(this.canvas.requestPointerLock()).catch(() => undefined);
   }
 
   exitPointerLock(): void {
-    if (document.pointerLockElement === this.canvas) {
+    if (this.isTouchMode) {
+      this.setLocked(false);
+    } else if (document.pointerLockElement === this.canvas) {
       document.exitPointerLock();
     }
   }
@@ -114,10 +179,16 @@ export class InputManager {
       };
     }
 
+    const { touchMove } = this;
     return {
-      forward: Number(this.isHeld("forward")) - Number(this.isHeld("back")),
-      strafe: Number(this.isHeld("right")) - Number(this.isHeld("left")),
-      sprint: this.sprintLatched || this.isHeld("sprint"),
+      forward:
+        Number(this.isHeld("forward")) - Number(this.isHeld("back")) ||
+        touchMove.forward,
+      strafe:
+        Number(this.isHeld("right")) - Number(this.isHeld("left")) ||
+        touchMove.strafe,
+      sprint:
+        this.sprintLatched || this.isHeld("sprint") || touchMove.sprint,
       crouch: this.isHeld("crouch"),
       jump: this.jumpQueued || this.isHeld("jump"),
     };
@@ -178,6 +249,10 @@ export class InputManager {
     document.removeEventListener(
       "pointerlockchange",
       this.handlePointerLockChange
+    );
+    document.removeEventListener(
+      "visibilitychange",
+      this.handleVisibilityChange
     );
     document.removeEventListener("mousemove", this.handleMouseMove);
     this.canvas.removeEventListener("mousedown", this.handleMouseDown);
@@ -248,7 +323,20 @@ export class InputManager {
     }
   }
 
+  /** Switching to another app pauses, like Esc does on a PC. */
+  private readonly handleVisibilityChange = (): void => {
+    if (this.isTouchMode && document.hidden) {
+      this.setLocked(false);
+    }
+  };
+
+  private releaseTouch(): void {
+    this.touchHeld.clear();
+    this.touchMove = { strafe: 0, forward: 0, sprint: false };
+  }
+
   private readonly handleWindowBlur = (): void => {
+    this.releaseTouch();
     this.pressedKeys.clear();
     this.jumpQueued = false;
     this.sprintLatched = false;
@@ -257,19 +345,23 @@ export class InputManager {
   };
 
   private readonly handlePointerLockChange = (): void => {
-    const locked = document.pointerLockElement === this.canvas;
+    this.setLocked(document.pointerLockElement === this.canvas);
+  };
+
+  private setLocked(locked: boolean): void {
     this.pointerLocked = locked;
     if (!locked) {
+      this.releaseTouch();
       this.pressedKeys.clear();
       this.jumpQueued = false;
       this.sprintLatched = false;
       this.mouseDeltaX = 0;
       this.mouseDeltaY = 0;
-        this.fireJustPressed = false;
-        this.reloadRequested = false;
+      this.fireJustPressed = false;
+      this.reloadRequested = false;
     }
     this.onPointerLockChangeCallback?.(locked);
-  };
+  }
 
   private readonly handleMouseDown = (event: MouseEvent): void => {
     if (!this.pointerLocked) {

@@ -10,6 +10,17 @@ export interface CombatHudProps {
   readonly healthPercent: number;
   readonly weapons: WeaponManagerSnapshot | null;
   readonly bindings: KeyBindings;
+  /** Makes the weapon list tappable, for touch screens. */
+  readonly onSelectWeapon?: (slot: number) => void;
+}
+
+export function isLowOnAmmo(
+  equipped: NonNullable<WeaponManagerSnapshot["equipped"]>
+): boolean {
+  return (
+    equipped.ammoInMagazine <=
+    equipped.definition.magazineSize * LOW_AMMO_SHARE
+  );
 }
 
 /** Health on the left, the gun in hand on the right, reload by the crosshair. */
@@ -18,13 +29,11 @@ export function CombatHud({
   healthPercent,
   weapons,
   bindings,
+  onSelectWeapon,
 }: CombatHudProps) {
   const isHurt = healthPercent <= LOW_HEALTH_PERCENT;
   const equipped = weapons?.equipped ?? null;
-  const isLowAmmo =
-    equipped !== null &&
-    equipped.ammoInMagazine <=
-      equipped.definition.magazineSize * LOW_AMMO_SHARE;
+  const isLowAmmo = equipped !== null && isLowOnAmmo(equipped);
 
   return (
     <div className="combat-hud">
@@ -58,6 +67,9 @@ export function CombatHud({
                   weapon.id === equipped.id ? "hud-slot-active" : undefined
                 }
                 aria-label={weapon.name}
+                onPointerDown={
+                  onSelectWeapon && (() => onSelectWeapon(weapon.slot))
+                }
               >
                 <WeaponIcon weaponId={weapon.id} />
                 <span>

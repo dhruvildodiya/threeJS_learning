@@ -12,7 +12,13 @@ import type {
   WeaponFireRequest,
   WeaponShotEvent,
 } from "@combat-zone/shared";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import {
   DEFAULT_ARENA_MODEL_URL,
   type EnvironmentStatus,
@@ -45,12 +51,13 @@ import type { TargetAimInfo } from "../targets/TrainingTargetManager";
 import type { WeaponManagerSnapshot } from "../weapons/WeaponManager";
 import type { MenuSound } from "../audio/menuSounds";
 import { codeOf } from "../player/keyBindings";
-import { CombatHud } from "./hud/CombatHud";
+import { CombatHud, isLowOnAmmo } from "./hud/CombatHud";
 import { Crosshair } from "./hud/Crosshair";
 import { DeathScreen, type KillerInfo } from "./hud/DeathScreen";
 import { KillFeed } from "./hud/KillFeed";
 import { ScoreHud } from "./hud/ScoreHud";
 import { Scoreboard } from "./hud/Scoreboard";
+import { TouchControls } from "./hud/TouchControls";
 
 const PRESETS: readonly { id: CameraPreset; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -75,6 +82,8 @@ interface Announcement {
 export interface ArenaViewportProps {
   engineApiRef: RefObject<EngineApi | null>;
   settings: GameSettings;
+  /** Shows on-screen controls. */
+  isTouch: boolean;
   onPointerLockChange: (locked: boolean) => void;
   isHudVisible: boolean;
   /** The scene behind the menus; null while playing. */
@@ -118,6 +127,7 @@ export interface ArenaViewportProps {
 export function ArenaViewport({
   engineApiRef,
   settings,
+  isTouch,
   onPointerLockChange,
   isHudVisible,
   stageView,
@@ -315,6 +325,14 @@ export function ArenaViewport({
   }, [settings, envStatus]);
 
   useEffect(() => {
+    engineRef.current?.setTouchMode(isTouch);
+  }, [isTouch, envStatus]);
+  const getTouchInput = useCallback(
+    () => engineRef.current?.getTouchInput() ?? null,
+    []
+  );
+
+  useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.code === "F3") {
         event.preventDefault();
@@ -425,7 +443,10 @@ export function ArenaViewport({
     if (document.pointerLockElement) {
       document.exitPointerLock();
     }
-  }, [isShowingResults]);
+    if (isTouch) {
+      engineRef.current?.exitPointerLock();
+    }
+  }, [isShowingResults, isTouch]);
 
   useEffect(() => {
     if (!isMultiplayerConnected || matchState !== "COUNTDOWN" || countdownEndsAtMs <= 0) {
@@ -1060,6 +1081,25 @@ export function ArenaViewport({
           healthPercent={healthPct}
           weapons={weaponState}
           bindings={settings.bindings}
+          onSelectWeapon={
+            isTouch ? (slot) => getTouchInput()?.selectWeapon(slot) : undefined
+          }
+        />
+      )}
+
+      {isTouch && isPointerLocked && !isShowingResults && cameraMode === "fps" && (
+        <TouchControls
+          getInput={getTouchInput}
+          isAlive={isLocalAlive}
+          isLowAmmo={
+            weaponState?.equipped != null &&
+            !weaponState.equipped.isReloading &&
+            weaponState.equipped.reserveAmmo > 0 &&
+            isLowOnAmmo(weaponState.equipped)
+          }
+          hasScoreboard={isInMatch}
+          onScoreboard={setIsScoreboardOpen}
+          onPause={() => engineRef.current?.exitPointerLock()}
         />
       )}
     </div>

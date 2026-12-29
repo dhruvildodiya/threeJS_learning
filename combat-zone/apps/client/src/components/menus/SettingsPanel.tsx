@@ -6,6 +6,7 @@ import {
   type CrosshairSettings,
   type GameSettings,
 } from "../../settings";
+import { useIsTouch } from "../../touch";
 import { Crosshair } from "../hud/Crosshair";
 import { toggleFullscreen, useIsFullscreen } from "./fullscreen";
 import { KeySettings } from "./KeySettings";
@@ -26,13 +27,16 @@ const SHAPE_LABELS: Readonly<Record<CrosshairSettings["shape"], string>> = {
 
 export function SettingsPanel({ settings, onChange }: SettingsProps) {
   const [tab, setTab] = useState<Tab>("game");
+  const isTouch = useIsTouch();
   const change = (changes: Partial<GameSettings>) =>
     onChange({ ...settings, ...changes });
 
   return (
     <div className="settings">
       <div className="settings-tabs" role="group" aria-label="Settings pages">
-        {(Object.keys(TABS) as Tab[]).map((id) => (
+        {(Object.keys(TABS) as Tab[])
+          .filter((id) => id !== "keys" || !isTouch)
+          .map((id) => (
           <button
             key={id}
             type="button"
@@ -70,10 +74,11 @@ function GameTab({
   readonly change: (changes: Partial<GameSettings>) => void;
 }) {
   const isFullscreen = useIsFullscreen();
+  const isTouch = useIsTouch();
   return (
     <>
       <Slider
-        label="Mouse sensitivity"
+        label={isTouch ? "Look sensitivity" : "Mouse sensitivity"}
         range={SETTING_RANGES.sensitivity}
         value={settings.sensitivity}
         shown={(settings.sensitivity * 1000).toFixed(1)}

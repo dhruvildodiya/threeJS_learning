@@ -1,6 +1,7 @@
 import type { WeaponId } from "@combat-zone/game-config";
 import * as THREE from "three";
 import type { RemotePlayer } from "../players/RemotePlayer";
+import { TOUCH_QUERY } from "../touch";
 
 export interface StageMember {
   readonly key: string;
@@ -79,6 +80,7 @@ export class MenuStage {
   private readonly reducedMotion = window.matchMedia(
     "(prefers-reduced-motion: reduce)"
   );
+  private readonly touchScreen = window.matchMedia(TOUCH_QUERY);
   private view: StageView | null = null;
   private needsLayout = false;
   private hasShot = false;
@@ -221,7 +223,9 @@ export class MenuStage {
     const shot = SHOTS[view.layout];
     const width = Math.max(1, this.canvas.clientWidth);
     const height = Math.max(1, this.canvas.clientHeight);
-    const column = menuColumnWidth(width);
+    const isSidewaysPhone = this.touchScreen.matches && width > height;
+    const column =
+      isSidewaysPhone && width < 900 ? width * 0.42 : menuColumnWidth(width);
 
     // Step back on narrow windows until the whole line-up fits.
     const neededWidth = view.slots * SLOT_SPACING + 0.4;

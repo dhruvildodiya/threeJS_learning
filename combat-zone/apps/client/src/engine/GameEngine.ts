@@ -26,6 +26,7 @@ import {
 import {
   InputManager,
   type MovementInputState,
+  type TouchInput,
   type WeaponSlotRequest,
 } from "../player/InputManager";
 import {
@@ -398,6 +399,19 @@ export class GameEngine {
       return;
     }
     this.inputManager?.requestPointerLock();
+  }
+
+  exitPointerLock(): void {
+    this.inputManager?.exitPointerLock();
+  }
+
+  /** On-screen controls instead of a mouse and keyboard. */
+  setTouchMode(isTouchMode: boolean): void {
+    this.inputManager?.setTouchMode(isTouchMode);
+  }
+
+  getTouchInput(): TouchInput | null {
+    return this.inputManager?.touch ?? null;
   }
 
   applySettings(settings: GameSettings): void {

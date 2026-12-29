@@ -1,5 +1,6 @@
 import { CHARACTER_COUNT, sanitizePlayerName } from "@combat-zone/shared";
 import { parseBindings, type KeyBindings } from "./player/keyBindings";
+import { isTouchDevice } from "./touch";
 
 export type GraphicsQuality = "low" | "high";
 
@@ -87,7 +88,11 @@ export function parseSettings(raw: Record<string, unknown>): GameSettings {
 export function loadSettings(): GameSettings {
   try {
     const raw: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}");
-    return parseSettings((raw ?? {}) as Record<string, unknown>);
+    return parseSettings({
+      // Phones start on Low until their owner chooses.
+      ...(isTouchDevice() && { graphics: "low" }),
+      ...((raw ?? {}) as Record<string, unknown>),
+    });
   } catch {
     return parseSettings({});
   }

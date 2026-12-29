@@ -20,6 +20,7 @@ import {
 } from "./network/GameClient";
 import type { MatchResult, RoomSummary } from "@combat-zone/shared";
 import { loadSettings, saveSettings, type GameSettings } from "./settings";
+import { fillPhoneScreen, useIsTouch } from "./touch";
 
 function lobbyStage(room: RoomSummary): StageView {
   return {
@@ -76,6 +77,7 @@ export function App() {
     client.getSnapshot()
   );
   const [settings, setSettings] = useState<GameSettings>(loadSettings);
+  const isTouch = useIsTouch();
   const [isPracticing, setIsPracticing] = useState(false);
   const [isPointerLocked, setIsPointerLocked] = useState(false);
   const [isArenaReady, setIsArenaReady] = useState(false);
@@ -203,7 +205,20 @@ export function App() {
     !isPointerLocked &&
     ((isMatchOn && hasEnteredMatch) || (isPracticing && !isConnected));
 
-  const enterGame = () => engineApiRef.current?.requestPointerLock();
+  const enterGame = () => {
+    if (isTouch) {
+      fillPhoneScreen();
+    }
+    engineApiRef.current?.requestPointerLock();
+  };
+  // Only a mouse needs a click before the browser hands over control.
+  const canJustStart =
+    isTouch && isMatchOn && !isPointerLocked && !hasEnteredMatch;
+  useEffect(() => {
+    if (canJustStart) {
+      engineApiRef.current?.requestPointerLock();
+    }
+  }, [canJustStart]);
   const leaveRoom = () => void client.disconnect();
   const startOnline = (connect: (player: PlayerProfile) => Promise<void>) => {
     setIsPracticing(false);
@@ -211,10 +226,11 @@ export function App() {
   };
 
   return (
-    <div className="app-shell">
+    <div className={isTouch ? "app-shell touch" : "app-shell"}>
       <ArenaViewport
         engineApiRef={engineApiRef}
         settings={settings}
+        isTouch={isTouch}
         onPointerLockChange={setIsPointerLocked}
         isHudVisible={
           !isPaused &&
@@ -325,10 +341,17 @@ export function App() {
         </p>
       )}
 
-      {isMatchOn && !isPointerLocked && !hasEnteredMatch && (
+      {isMatchOn && !isTouch && !isPointerLocked && !hasEnteredMatch && (
         <button type="button" className="take-control" onClick={enterGame}>
           <span>Click to take control</span>
         </button>
+      )}
+
+      {isTouch && isPointerLocked && (
+        <p className="rotate-hint" role="status">
+          <strong>Turn your phone sideways</strong>
+          If nothing happens, switch off the rotation lock.
+        </p>
       )}
 
       {isPaused && (

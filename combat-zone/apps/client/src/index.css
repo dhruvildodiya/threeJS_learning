@@ -1506,3 +1506,361 @@ input:focus-visible {
     transition: none;
   }
 }
+
+/* ---- Phones and tablets. Nothing here applies to a PC. ---- */
+body:has(.touch) {
+  position: fixed;
+  inset: 0;
+  min-height: 0;
+  overscroll-behavior: none;
+}
+
+.touch {
+  --safe-left: max(0.9rem, env(safe-area-inset-left));
+  --safe-right: max(0.9rem, env(safe-area-inset-right));
+  --safe-bottom: max(0.9rem, env(safe-area-inset-bottom));
+  height: 100dvh;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.touch input {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.touch .arena-canvas,
+.touch-move,
+.touch-look,
+.touch-button {
+  touch-action: none;
+}
+
+.touch-move,
+.touch-look {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 11;
+}
+
+.touch-move {
+  left: 0;
+  width: 42%;
+}
+
+.touch-look {
+  right: 0;
+  width: 58%;
+}
+
+.touch-stick {
+  position: fixed;
+  left: calc(var(--safe-left) + 72px);
+  bottom: calc(var(--safe-bottom) + 14px);
+  width: 104px;
+  height: 104px;
+  margin-left: -52px;
+  border: 2px solid rgba(241, 245, 251, 0.4);
+  border-radius: 50%;
+  background: rgba(4, 7, 15, 0.28);
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.touch-stick-active {
+  margin-top: -52px;
+  opacity: 1;
+}
+
+.touch-stick > div {
+  position: absolute;
+  inset: 26px;
+  border-radius: 50%;
+  background: rgba(241, 245, 251, 0.75);
+}
+
+.touch-stick-sprint {
+  border-color: var(--accent);
+}
+
+.touch-stick-sprint > div {
+  background: var(--accent);
+}
+
+.touch-buttons {
+  position: absolute;
+  inset: 0;
+  z-index: 17;
+  pointer-events: none;
+}
+
+.touch-button {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  color: var(--ink);
+  border: 2px solid rgba(241, 245, 251, 0.4);
+  border-radius: 50%;
+  pointer-events: auto;
+}
+
+/* As strong as the hover colour of other buttons, which sticks after a tap. */
+.touch button.touch-button {
+  background: rgba(4, 7, 15, 0.5);
+}
+
+.touch-button svg {
+  width: 48%;
+  pointer-events: none;
+}
+
+.touch button.touch-button:active,
+.touch button.touch-button[aria-pressed="true"],
+.touch button.touch-button.touch-urgent {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.touch .touch-fire {
+  right: calc(var(--safe-right) + 70px);
+  bottom: calc(var(--safe-bottom) + 18px);
+  width: 86px;
+  height: 86px;
+}
+
+.touch .touch-aim {
+  right: calc(var(--safe-right) + 85px);
+  bottom: calc(var(--safe-bottom) + 116px);
+}
+
+.touch .touch-jump {
+  right: var(--safe-right);
+  bottom: calc(var(--safe-bottom) + 72px);
+}
+
+.touch .touch-crouch {
+  right: var(--safe-right);
+  bottom: var(--safe-bottom);
+}
+
+.touch .touch-reload {
+  right: calc(var(--safe-right) + 158px);
+  bottom: calc(var(--safe-bottom) + 84px);
+  width: 48px;
+  height: 48px;
+}
+
+.touch .touch-pause,
+.touch .touch-score {
+  top: max(0.7rem, env(safe-area-inset-top));
+  left: var(--safe-left);
+  width: 44px;
+  height: 44px;
+}
+
+.touch .touch-score {
+  left: calc(var(--safe-left) + 54px);
+}
+
+/* The thumbs own both corners, so health and weapons move between them. */
+.touch .hud-health {
+  left: calc(50% - 132px);
+  bottom: calc(var(--safe-bottom) + 42px);
+  width: 120px;
+}
+
+.touch .hud-health strong,
+.touch .hud-ammo strong {
+  font-size: 1.9rem;
+}
+
+.touch .hud-health-bar {
+  height: 6px;
+  margin-top: 0.3rem;
+}
+
+.touch .hud-weapon {
+  right: auto;
+  left: calc(50% - 132px);
+  bottom: calc(var(--safe-bottom) - 0.4rem);
+  width: 264px;
+}
+
+.touch .hud-ammo span {
+  font-size: 1rem;
+}
+
+.touch .hud-weapon-name,
+.touch .hud-slots span,
+.touch .hud-prompt kbd,
+.touch .warm-up-strip span {
+  display: none;
+}
+
+.touch .hud-slots {
+  gap: 2px;
+  margin-top: 0.35rem;
+}
+
+.touch .hud-slots li {
+  flex: 1;
+  justify-content: center;
+  height: 40px;
+  padding: 0;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch .hud-slots .weapon-icon {
+  height: 0.95rem;
+}
+
+.touch .status-chip {
+  bottom: calc(var(--safe-bottom) + 6.2rem);
+}
+
+.touch .score-hud {
+  top: max(0.6rem, env(safe-area-inset-top));
+  grid-template-columns: 7rem auto 7rem;
+  gap: 0.7rem;
+}
+
+.touch .score-side > strong {
+  font-size: 1.6rem;
+}
+
+.touch .match-timer {
+  font-size: 1.3rem;
+}
+
+.touch .score-clock small {
+  margin-top: 0.1rem;
+  font-size: 0.75rem;
+}
+
+.touch .kill-feed {
+  top: max(0.6rem, env(safe-area-inset-top));
+  right: var(--safe-right);
+}
+
+.touch .kill-feed li {
+  padding: 0.15rem 0.5rem;
+  font-size: 0.8rem;
+}
+
+.touch .kill-feed .weapon-icon {
+  height: 1rem;
+}
+
+.touch .death-screen {
+  padding-bottom: 6vh;
+}
+
+.rotate-hint {
+  display: none;
+}
+
+/* Tablets have room for everything either way up. */
+@media (orientation: portrait) and (max-width: 599px) {
+  .rotate-hint {
+    position: absolute;
+    inset: 0;
+    z-index: 43;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    margin: 0;
+    padding: 2rem;
+    text-align: center;
+    color: var(--ink-soft);
+    background: #070b15;
+  }
+
+  .rotate-hint strong {
+    font-size: 1.5rem;
+    color: var(--ink);
+  }
+}
+
+/* iPhones zoom in on any field with smaller text than this. */
+.touch input[type="text"],
+.touch .invite input {
+  font-size: 16px;
+}
+
+.touch .settings {
+  min-height: 0;
+}
+
+.touch .menu-overlay {
+  padding-left: max(1.2rem, env(safe-area-inset-left));
+  padding-right: max(1.2rem, env(safe-area-inset-right));
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .touch .menu-overlay {
+    align-items: center;
+    background: linear-gradient(
+      90deg,
+      rgba(4, 7, 15, 0.9) 0,
+      rgba(4, 7, 15, 0.72) 38%,
+      rgba(4, 7, 15, 0) 66%
+    );
+  }
+
+  .touch .menu-card {
+    width: min(20rem, 46%);
+    gap: 0.5rem;
+  }
+
+  .touch .menu-card:has(.settings) {
+    width: min(26rem, 60%);
+  }
+
+  .touch .menu-card h2 {
+    font-size: 1.5rem;
+  }
+
+  .touch .menu-title {
+    font-size: 2.9rem;
+  }
+
+  .touch .menu-card button.menu-primary {
+    padding: 0.75rem 1rem;
+    font-size: 1.2rem;
+  }
+
+  .touch .menu-list button {
+    padding: 0.45rem 0;
+    font-size: 1.05rem;
+  }
+
+  .touch .menu-card:has(.settings) + .character-picker {
+    display: none;
+  }
+
+  .touch .character-picker {
+    left: 71%;
+    bottom: var(--safe-bottom);
+  }
+
+  .touch .character-picker input {
+    width: 10rem;
+    height: 2.75rem;
+  }
+
+  .touch .character-picker button {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+}

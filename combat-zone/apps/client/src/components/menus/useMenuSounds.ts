@@ -35,7 +35,7 @@ export function useMenuSounds(play: (sound: MenuSound) => void): void {
     };
     const handleClick = (event: MouseEvent) => {
       const button = buttonAt(event);
-      if (button) {
+      if (button && !button.matches(".touch-button")) {
         play(soundOf(button));
       }
     };
