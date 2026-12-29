@@ -9,10 +9,5 @@ services:
     # The git repository starts one folder above this one.
     rootDir: combat-zone
     buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm build
-    startCommand: node apps/server/dist/index.js
+    startCommand: pnpm start
     healthCheckPath: /__healthcheck
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: NODE_VERSION
-        value: 22.22.2
