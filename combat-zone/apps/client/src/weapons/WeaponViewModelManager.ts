@@ -42,6 +42,8 @@ function createMuzzleFlashGeometry(): THREE.BufferGeometry {
 export class WeaponViewModelManager {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly assetLoader: AssetLoader;
+  /** Makes up for the player's FOV; see FirstPersonCamera.getViewModelScale. */
+  private readonly lens = new THREE.Group();
   private readonly rootGroup: THREE.Group;
   private readonly muzzleFlashMesh: THREE.Mesh;
   private readonly muzzleFlashLight: THREE.PointLight;
@@ -87,7 +89,8 @@ export class WeaponViewModelManager {
     this.muzzleFlashLight.position.set(0.28, -0.19, -0.85);
 
     this.rootGroup.add(this.muzzleFlashMesh, this.muzzleFlashLight);
-    this.camera.add(this.rootGroup);
+    this.lens.add(this.rootGroup);
+    this.camera.add(this.lens);
   }
 
   async loadWeapons(initialEquippedId: WeaponId | null): Promise<void> {
@@ -147,6 +150,10 @@ export class WeaponViewModelManager {
     return rigged && this.rootGroup.visible
       ? rigged.getEjectWorldPosition(out)
       : null;
+  }
+
+  setLensScale(scale: number): void {
+    this.lens.scale.set(1, 1, scale);
   }
 
   isSwitching(): boolean {
@@ -286,7 +293,7 @@ export class WeaponViewModelManager {
     this.isDisposed = true;
     this.cancelPendingLoads();
 
-    this.camera.remove(this.rootGroup);
+    this.camera.remove(this.lens);
     for (const rigged of this.riggedModels.values()) {
       rigged.dispose();
     }

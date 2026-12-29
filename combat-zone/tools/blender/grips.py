@@ -13,7 +13,7 @@ _WRAP = {"index": (20, 45, 25), "middle": (52, 82, 45), "ring": (55, 82, 45), "p
 
 def pistol_grip(rig, held, solid, thumb, label):
     """Web of the hand high on the back of the grip, trigger finger on the trigger."""
-    start = place_hand(hand_frame((0.42, 0.90, -0.10), (-0.88, 0.45, 0.0), "R"), (-0.031, 0.092, 0.0), (0.036, -0.004, 0.018))
+    start = place_hand(hand_frame((0.12, 0.99, 0.02), (-0.99, 0.12, 0.0), "R"), (-0.031, 0.080, 0.0), (0.036, 0.002, 0.018))
     natural = dict(_WRAP, thumb=(5, 12, 10))
     trigger = (0.001, 0.0545, 0.0225)
     hand, curls = fit(rig, "R", start, natural, held, solid, {"index": (trigger, 0.0015), "thumb": thumb},
@@ -27,7 +27,7 @@ def cradle(rig, guard, held, solid, y, label):
     """Handguard resting in the left palm: thumb along the left side, fingers up the right."""
     _, center, half, _, _ = guard
     w, h, z = half[0], half[2], center[2]
-    start = place_hand(hand_frame((0.74, 0.67, 0.0), (0.10, -0.05, 1), "L"), (0.0, 0.078, -0.0165), (-0.002, y, z - h))
+    start = place_hand(hand_frame((0.62, 0.78, 0.08), (0.10, -0.15, 1), "L"), (0.0, 0.078, -0.0165), (-0.002, y, z - h))
     natural = {"thumb": (0, 10, 10), "index": (48, 48, 25), "middle": (48, 50, 25), "ring": (48, 50, 25), "pinky": (48, 48, 25)}
     return fit(rig, "L", start, natural, held, solid, {"thumb": ((-w - 0.012, y + 0.045, z + h * 0.25), 0.008)},
                palm_touch=((2, 0.0), (6, 0.0), (10, 0.0)), label=label + " handguard")

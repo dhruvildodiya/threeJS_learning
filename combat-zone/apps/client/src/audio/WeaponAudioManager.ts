@@ -1,5 +1,6 @@
 import type { WeaponId } from "@combat-zone/game-config";
 import type * as THREE from "three";
+import { MENU_SOUNDS, type MenuSound } from "./menuSounds";
 import {
   HANDLING_SOUNDS,
   RELOAD_CLIPS,
@@ -260,13 +261,30 @@ export class WeaponAudioManager {
     }
   }
 
+  playMenuSound(sound: MenuSound): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) {
+      return;
+    }
+    for (const layer of MENU_SOUNDS[sound]) {
+      this.playLayer(
+        ctx,
+        this.masterGain,
+        layer,
+        1,
+        "at" in layer ? layer.at : 0
+      );
+    }
+  }
+
   private playLayer(
     ctx: AudioContext,
     output: AudioNode,
     layer: SoundLayer,
-    rate: number
+    rate: number,
+    delaySeconds = 0
   ): void {
-    const now = ctx.currentTime;
+    const now = ctx.currentTime + delaySeconds;
     const gain = ctx.createGain();
     gain.connect(output);
 

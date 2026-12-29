@@ -1,8 +1,74 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArenaViewport, type EngineApi } from "./components/ArenaViewport";
-import { LobbyPanel, MainMenu, PauseMenu } from "./components/GameMenus";
-import { GameClient, type GameClientSnapshot } from "./network/GameClient";
+import {
+  readInvite,
+  showRoomInAddress,
+} from "./components/menus/inviteLink";
+import { Lobby, describeWait } from "./components/menus/Lobby";
+import { PauseMenu } from "./components/menus/PauseMenu";
+import { Results } from "./components/menus/Results";
+import { useEscapeInFullscreen } from "./components/menus/fullscreen";
+import { useMenuSounds } from "./components/menus/useMenuSounds";
+import { TitleScreen } from "./components/menus/TitleScreen";
+import type { MenuSound } from "./audio/menuSounds";
+import { resolveMatchResultHeader } from "./players/matchResultsUtils";
+import type { StageView } from "./engine/MenuStage";
+import {
+  GameClient,
+  type GameClientSnapshot,
+  type PlayerProfile,
+} from "./network/GameClient";
+import type { MatchResult, RoomSummary } from "@combat-zone/shared";
 import { loadSettings, saveSettings, type GameSettings } from "./settings";
+
+function lobbyStage(room: RoomSummary): StageView {
+  return {
+    layout: "lobby",
+    slots: room.maxPlayers,
+    members: room.players.map((player) => ({
+      key: player.sessionId,
+      characterId: player.characterId,
+      weaponId: "pulse_rifle",
+      isReady: player.isReady,
+    })),
+  };
+}
+
+/** Everyone still here, with the winner out in front. */
+function resultsStage(room: RoomSummary, matchResult: MatchResult): StageView {
+  const members = matchResult.players.flatMap(({ sessionId }) => {
+    const player = room.players.find((p) => p.sessionId === sessionId);
+    return player
+      ? {
+          key: sessionId,
+          characterId: player.characterId,
+          weaponId: "pulse_rifle" as const,
+          isReady: player.rematchVote,
+          isInFront: matchResult.winnerIds.includes(sessionId),
+        }
+      : [];
+  });
+  const [first, second, ...rest] = members;
+  return {
+    layout: "lobby",
+    slots: members.length,
+    // Like a podium: the winner in the middle once there are enough players.
+    members: rest.length > 0 ? [second, first, ...rest] : members,
+  };
+}
+
+/** Lets the last kill land before the results take over the screen. */
+const RESULTS_DELAY_MS = 1800;
+
+function titleStage(characterId: number): StageView {
+  return {
+    layout: "title",
+    slots: 1,
+    members: [
+      { key: "hero", characterId, weaponId: "pulse_rifle", isReady: false },
+    ],
+  };
+}
 
 export function App() {
   const client = useMemo(() => new GameClient(), []);
@@ -12,6 +78,10 @@ export function App() {
   const [settings, setSettings] = useState<GameSettings>(loadSettings);
   const [isPracticing, setIsPracticing] = useState(false);
   const [isPointerLocked, setIsPointerLocked] = useState(false);
+  const [isArenaReady, setIsArenaReady] = useState(false);
+  const [invitedTo, setInvitedTo] = useState<string | null>(readInvite);
+  /** Whether the player has taken control since this match began. */
+  const [hasEnteredMatch, setHasEnteredMatch] = useState(false);
   const engineApiRef = useRef<EngineApi | null>(null);
 
   useEffect(() => {
@@ -27,17 +97,117 @@ export function App() {
     saveSettings(next);
   }, []);
 
+  const playSound = useCallback((sound: MenuSound) => {
+    engineApiRef.current?.playMenuSound(sound);
+  }, []);
+  useMenuSounds(playSound);
+  useEscapeInFullscreen();
+
   const { room } = snapshot;
   const isConnected = snapshot.status === "connected" && room !== null;
   const matchState = room?.matchState ?? "WAITING";
   const isInLobby = isConnected && matchState === "WAITING";
   const isMatchLive = isConnected && matchState === "IN_PROGRESS";
 
+  const isStarting = isConnected && matchState === "COUNTDOWN";
+  /** Ready players run around offline until the countdown takes them over. */
+  const isWarmingUp = isInLobby && isPointerLocked;
+  const isAtTitle = !isConnected && !isPracticing;
+
+  const matchResult = room?.matchResult ?? null;
+  const isFinished =
+    isConnected && matchState === "FINISHED" && matchResult !== null;
+  const [isResultsDelayOver, setIsResultsDelayOver] = useState(false);
+  useEffect(() => {
+    if (!isFinished) {
+      setIsResultsDelayOver(false);
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setIsResultsDelayOver(true),
+      RESULTS_DELAY_MS
+    );
+    return () => window.clearTimeout(timer);
+  }, [isFinished]);
+  const isShowingResults = isFinished && isResultsDelayOver;
+
+  const resultVariant =
+    isFinished && matchResult
+      ? resolveMatchResultHeader(matchResult, snapshot.sessionId).variant
+      : null;
+  useEffect(() => {
+    if (resultVariant === "VICTORY") {
+      playSound("victory");
+    } else if (resultVariant === "DEFEAT") {
+      playSound("defeat");
+    }
+  }, [resultVariant, playSound]);
+
+  // Worth hearing: whoever waits in the lobby is often looking elsewhere.
+  const lobbyCount = isInLobby ? room.playerCount : 0;
+  const lastLobbyCountRef = useRef(0);
+  useEffect(() => {
+    if (lastLobbyCountRef.current > 0 && lobbyCount > lastLobbyCountRef.current) {
+      playSound("playerJoined");
+    }
+    lastLobbyCountRef.current = lobbyCount;
+  }, [lobbyCount, playSound]);
+
+  const stage = isAtTitle
+    ? titleStage(settings.characterId)
+    : isShowingResults
+      ? resultsStage(room, matchResult)
+    : isInLobby && !isPointerLocked
+      ? lobbyStage(room)
+      : null;
+  // The room updates many times a second; the line-up only rarely changes.
+  const stageKey = JSON.stringify(stage);
+  const stageView = useMemo(
+    () => JSON.parse(stageKey) as StageView | null,
+    [stageKey]
+  );
+
+  const isMatchOn = isStarting || isMatchLive;
+  useEffect(() => {
+    if (!isMatchOn) {
+      setHasEnteredMatch(false);
+    } else if (isPointerLocked) {
+      setHasEnteredMatch(true);
+    }
+  }, [isMatchOn, isPointerLocked]);
+
+  const roomCode = room?.roomId ?? null;
+  const wasInRoomRef = useRef(false);
+  useEffect(() => {
+    if (roomCode) {
+      wasInRoomRef.current = true;
+      setInvitedTo(null);
+      showRoomInAddress(roomCode);
+    } else if (wasInRoomRef.current) {
+      wasInRoomRef.current = false;
+      showRoomInAddress(null);
+    }
+  }, [roomCode]);
+
+  // Someone waiting in another tab sees it start.
+  const pageTitle = isStarting
+    ? "Match starting!"
+    : isInLobby
+      ? describeWait(room)
+      : null;
+  useEffect(() => {
+    document.title = pageTitle ? `${pageTitle} | Combat Zone` : "Combat Zone";
+  }, [pageTitle]);
+
+  const isPaused =
+    !isPointerLocked &&
+    ((isMatchOn && hasEnteredMatch) || (isPracticing && !isConnected));
+
   const enterGame = () => engineApiRef.current?.requestPointerLock();
   const leaveRoom = () => void client.disconnect();
-  const startOnline = (connect: () => Promise<void>) => {
+  const startOnline = (connect: (player: PlayerProfile) => Promise<void>) => {
     setIsPracticing(false);
-    void connect();
+    void connect({ name: settings.name, characterId: settings.characterId });
   };
 
   return (
@@ -46,27 +216,25 @@ export function App() {
         engineApiRef={engineApiRef}
         settings={settings}
         onPointerLockChange={setIsPointerLocked}
-        isHudVisible={(isConnected && !isInLobby) || isPracticing}
+        isHudVisible={
+          !isPaused &&
+          ((isConnected && !isInLobby) || isPracticing || isWarmingUp)
+        }
+        stageView={stageView}
+        onReady={() => setIsArenaReady(true)}
         isReconnecting={snapshot.isReconnecting}
         players={room?.players ?? []}
         remotePlayers={room?.remotePlayers ?? []}
         localPlayer={room?.localPlayer ?? null}
         ownerWeaponState={snapshot.ownerWeaponState}
         localSessionId={snapshot.sessionId}
-        isMultiplayerConnected={isConnected}
+        isMultiplayerConnected={isConnected && !isWarmingUp}
         matchState={matchState}
         serverTick={room?.serverTick ?? null}
-        lobbyReturnAtMs={room?.lobbyReturnAtMs ?? 0}
+        isShowingResults={isShowingResults}
         countdownEndsAtMs={room?.countdownEndsAtMs ?? 0}
         matchEndsAtMs={room?.matchEndsAtMs ?? 0}
-        matchResult={room?.matchResult ?? null}
-        rematchVoteCount={room?.rematchVoteCount ?? 0}
-        rematchRequiredVotes={room?.rematchRequiredVotes ?? 0}
-        canRematch={room?.canRematch ?? false}
-        onLeave={leaveRoom}
-        onRematchVote={(vote) => {
-          client.sendRematchVote(vote);
-        }}
+        matchResult={matchResult}
         onMovementInput={(input) => {
           client.sendMovementInput(input);
         }}
@@ -96,21 +264,29 @@ export function App() {
         }
       />
 
-      {!isConnected && !isPracticing && (
-        <MainMenu
+      <div
+        className={isArenaReady ? "loading-veil loading-veil-done" : "loading-veil"}
+        role="status"
+      >
+        {!isArenaReady && "Loading the arena"}
+      </div>
+
+      {isAtTitle && (
+        <TitleScreen
           settings={settings}
           onChange={updateSettings}
           isConnecting={snapshot.status === "connecting"}
           error={snapshot.error}
+          invitedTo={invitedTo}
           onQuickPlay={() =>
-            startOnline(() => client.joinOrCreate(settings.name))
+            startOnline((player) => client.joinOrCreate(player))
           }
           onCreateRoom={() =>
-            startOnline(() => client.createRoom(settings.name))
+            startOnline((player) => client.createPrivateRoom(player))
           }
-          onJoinRoom={(code) =>
-            startOnline(() => client.joinById(code, settings.name))
-          }
+          onJoinRoom={(code) => {
+            startOnline((player) => client.joinByCode(code, player));
+          }}
           onPractice={() => {
             setIsPracticing(true);
             enterGame();
@@ -119,20 +295,47 @@ export function App() {
       )}
 
       {isInLobby && !isPointerLocked && (
-        <LobbyPanel
+        <Lobby
           room={room}
+          engineApiRef={engineApiRef}
           onReady={(isReady) => {
             client.sendReadyState(isReady);
+          }}
+          onWarmUp={enterGame}
+          onLeave={leaveRoom}
+        />
+      )}
+
+      {isShowingResults && (
+        <Results
+          room={room}
+          matchResult={matchResult}
+          engineApiRef={engineApiRef}
+          onRematchVote={(vote) => {
+            client.sendRematchVote(vote);
           }}
           onLeave={leaveRoom}
         />
       )}
 
-      {!isPointerLocked && (isMatchLive || (isPracticing && !isConnected)) && (
+      {isWarmingUp && (
+        <p className="warm-up-strip" role="status">
+          <strong>Warm-up</strong> {describeWait(room)}
+          <span>Esc for the lobby</span>
+        </p>
+      )}
+
+      {isMatchOn && !isPointerLocked && !hasEnteredMatch && (
+        <button type="button" className="take-control" onClick={enterGame}>
+          <span>Click to take control</span>
+        </button>
+      )}
+
+      {isPaused && (
         <PauseMenu
           settings={settings}
           onChange={updateSettings}
-          isMatchLive={isMatchLive}
+          isMatchLive={isMatchOn}
           onResume={enterGame}
           onLeave={() => {
             setIsPracticing(false);

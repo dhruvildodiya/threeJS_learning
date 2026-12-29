@@ -1,3 +1,10 @@
+import {
+  codeOf,
+  DEFAULT_BINDINGS,
+  type Action,
+  type KeyBindings,
+} from "./keyBindings";
+
 export interface MovementInputState {
   forward: number;
   strafe: number;
@@ -16,29 +23,38 @@ export interface WeaponInputState {
 /** Slot number, or a relative request resolved by the engine. */
 export type WeaponSlotRequest = number | "next" | "previous" | "last";
 
-/** Shift released sooner than this is a tap, which keeps sprint on. */
+const WEAPON_ACTIONS = [
+  "weapon1",
+  "weapon2",
+  "weapon3",
+  "weapon4",
+  "weapon5",
+  "weapon6",
+] as const satisfies readonly Action[];
+
+/** Sprint released sooner than this is a tap, which keeps it on. */
 const SPRINT_TAP_MS = 250;
 
 export class InputManager {
   private readonly canvas: HTMLCanvasElement;
+  private bindings = DEFAULT_BINDINGS;
+  /** Keys and mouse buttons held down, as codes. */
   private readonly pressedKeys = new Set<string>();
   private mouseDeltaX = 0;
   private mouseDeltaY = 0;
   private requestedWeaponSlot: WeaponSlotRequest | null = null;
-  private fireHeld = false;
   private fireJustPressed = false;
-  private aimHeld = false;
   private reloadRequested = false;
   private pointerLocked = false;
   /** Remembers a Space tap too short for any physics step to see it held. */
   private jumpQueued = false;
   /**
-   * Sprint started by tapping Shift; lasts until W is released. Many keyboards
+   * Sprint started by a tap; lasts until forward is released. Many keyboards
    * cannot report Shift+W+Space together, which makes sprint-jumping impossible
    * if Shift has to be held.
    */
   private sprintLatched = false;
-  private shiftDownAtMs = 0;
+  private sprintDownAtMs = 0;
   private lastWheelAtMs = 0;
   private onPointerLockChangeCallback?: (locked: boolean) => void;
   private isDisposed = false;
@@ -59,6 +75,14 @@ export class InputManager {
     this.canvas.addEventListener("contextmenu", this.handleContextMenu);
     this.canvas.addEventListener("wheel", this.handleWheel, { passive: false });
     window.addEventListener("mouseup", this.handleMouseUp);
+  }
+
+  setBindings(bindings: KeyBindings): void {
+    this.bindings = bindings;
+  }
+
+  private isHeld(action: Action): boolean {
+    return this.pressedKeys.has(this.bindings[action]);
   }
 
   isPointerLocked(): boolean {
@@ -90,24 +114,12 @@ export class InputManager {
       };
     }
 
-    const forward =
-      (this.pressedKeys.has("KeyW") ? 1 : 0) -
-      (this.pressedKeys.has("KeyS") ? 1 : 0);
-    const strafe =
-      (this.pressedKeys.has("KeyD") ? 1 : 0) -
-      (this.pressedKeys.has("KeyA") ? 1 : 0);
-
     return {
-      forward,
-      strafe,
-      sprint:
-        this.sprintLatched ||
-        this.pressedKeys.has("ShiftLeft") ||
-        this.pressedKeys.has("ShiftRight"),
-      crouch:
-        // Not Ctrl: Ctrl+W (crouch-walking forward) closes the browser tab.
-        this.pressedKeys.has("KeyC"),
-      jump: this.jumpQueued || this.pressedKeys.has("Space"),
+      forward: Number(this.isHeld("forward")) - Number(this.isHeld("back")),
+      strafe: Number(this.isHeld("right")) - Number(this.isHeld("left")),
+      sprint: this.sprintLatched || this.isHeld("sprint"),
+      crouch: this.isHeld("crouch"),
+      jump: this.jumpQueued || this.isHeld("jump"),
     };
   }
 
@@ -131,9 +143,7 @@ export class InputManager {
 
   consumeWeaponInput(): WeaponInputState {
     if (!this.pointerLocked) {
-      this.fireHeld = false;
       this.fireJustPressed = false;
-      this.aimHeld = false;
       this.reloadRequested = false;
       return {
         fireHeld: false,
@@ -144,9 +154,9 @@ export class InputManager {
     }
 
     const state: WeaponInputState = {
-      fireHeld: this.fireHeld,
+      fireHeld: this.isHeld("fire"),
       fireJustPressed: this.fireJustPressed,
-      aimHeld: this.aimHeld,
+      aimHeld: this.isHeld("aim"),
       reloadRequested: this.reloadRequested,
     };
     this.fireJustPressed = false;
@@ -180,58 +190,69 @@ export class InputManager {
     if (event.target instanceof HTMLInputElement) {
       return;
     }
-    this.pressedKeys.add(event.code);
-    if (this.pointerLocked && event.code === "Space") {
+    const code = codeOf(event);
+    if (
+      this.pointerLocked &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      Object.values(this.bindings).includes(code)
+    ) {
+      // Space scrolls, Tab moves the focus, ' and / open a search bar.
       event.preventDefault();
-      if (!event.repeat) {
-        this.jumpQueued = true;
-      }
     }
-
     if (!event.repeat) {
-      if (event.code === "ShiftLeft" || event.code === "ShiftRight") {
-        this.shiftDownAtMs = event.timeStamp;
-      } else if (event.code === "KeyC") {
-        this.sprintLatched = false;
-      } else if (event.code === "KeyR") {
-        this.reloadRequested = true;
-      } else if (event.code === "KeyQ") {
-        this.requestedWeaponSlot = "last";
-      } else {
-        const digitMatch = /^Digit([1-9])$/.exec(event.code);
-        if (digitMatch) {
-          this.requestedWeaponSlot = Number(digitMatch[1]);
-        }
-      }
+      this.press(code, event.timeStamp);
     }
   };
 
   private readonly handleKeyUp = (event: KeyboardEvent): void => {
-    const wasPressed = this.pressedKeys.delete(event.code);
-    if (event.code === "KeyW") {
+    this.release(codeOf(event), event.timeStamp);
+  };
+
+  private press(code: string, timeStamp: number): void {
+    this.pressedKeys.add(code);
+    const { bindings } = this;
+    if (code === bindings.jump) {
+      this.jumpQueued = this.pointerLocked;
+    } else if (code === bindings.sprint) {
+      this.sprintDownAtMs = timeStamp;
+    } else if (code === bindings.crouch) {
       this.sprintLatched = false;
-    } else if (
-      wasPressed &&
-      (event.code === "ShiftLeft" || event.code === "ShiftRight")
-    ) {
-      const isTap = event.timeStamp - this.shiftDownAtMs < SPRINT_TAP_MS;
+    } else if (code === bindings.fire) {
+      this.fireJustPressed = true;
+    } else if (code === bindings.reload) {
+      this.reloadRequested = true;
+    } else if (code === bindings.lastWeapon) {
+      this.requestedWeaponSlot = "last";
+    } else {
+      const slot = WEAPON_ACTIONS.findIndex((action) => code === bindings[action]);
+      if (slot >= 0) {
+        this.requestedWeaponSlot = slot + 1;
+      }
+    }
+  }
+
+  private release(code: string, timeStamp: number): void {
+    const wasPressed = this.pressedKeys.delete(code);
+    if (code === this.bindings.forward) {
+      this.sprintLatched = false;
+    } else if (wasPressed && code === this.bindings.sprint) {
+      const isTap = timeStamp - this.sprintDownAtMs < SPRINT_TAP_MS;
       // Tap again to go back to walking; a long hold ends sprint on release.
       this.sprintLatched =
         isTap &&
         !this.sprintLatched &&
         this.pointerLocked &&
-        this.pressedKeys.has("KeyW") &&
-        !this.pressedKeys.has("KeyC");
+        this.isHeld("forward") &&
+        !this.isHeld("crouch");
     }
-  };
+  }
 
   private readonly handleWindowBlur = (): void => {
     this.pressedKeys.clear();
     this.jumpQueued = false;
     this.sprintLatched = false;
-    this.fireHeld = false;
     this.fireJustPressed = false;
-    this.aimHeld = false;
     this.reloadRequested = false;
   };
 
@@ -244,10 +265,8 @@ export class InputManager {
       this.sprintLatched = false;
       this.mouseDeltaX = 0;
       this.mouseDeltaY = 0;
-      this.fireHeld = false;
-      this.fireJustPressed = false;
-      this.aimHeld = false;
-      this.reloadRequested = false;
+        this.fireJustPressed = false;
+        this.reloadRequested = false;
     }
     this.onPointerLockChangeCallback?.(locked);
   };
@@ -256,20 +275,16 @@ export class InputManager {
     if (!this.pointerLocked) {
       return;
     }
-    if (event.button === 0) {
-      this.fireHeld = true;
-      this.fireJustPressed = true;
-    } else if (event.button === 2) {
-      this.aimHeld = true;
-    }
+    // Thumb buttons would go back a page, the middle one starts scrolling.
+    event.preventDefault();
+    this.press(codeOf(event), event.timeStamp);
   };
 
   private readonly handleMouseUp = (event: MouseEvent): void => {
-    if (event.button === 0) {
-      this.fireHeld = false;
-    } else if (event.button === 2) {
-      this.aimHeld = false;
+    if (this.pointerLocked) {
+      event.preventDefault();
     }
+    this.release(codeOf(event), event.timeStamp);
   };
 
   private readonly handleWheel = (event: WheelEvent): void => {

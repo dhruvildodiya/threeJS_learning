@@ -17,6 +17,7 @@ import {
   WEAPON_SHOT_EVENT_MESSAGE,
   WEAPON_STATE_SYNC_MESSAGE,
   WEAPON_SWITCH_MESSAGE,
+  parseRoomCode,
   type ConnectionStatus,
   type MovementInput,
   type OwnerWeaponStateSnapshot,
@@ -103,8 +104,28 @@ type EliminationEventListener = (event: PlayerEliminatedEvent) => void;
 type RespawnEventListener = (event: PlayerRespawnedEvent) => void;
 type HitConfirmEventListener = (event: ShotHitConfirmedEvent) => void;
 
+/** Sent when joining; the server has the final say on both. */
+export interface PlayerProfile {
+  readonly name: string;
+  readonly characterId: number;
+}
+
+/** Same machine as the page, so invites also work across a local network. */
 const DEFAULT_SERVER_URL =
-  import.meta.env?.VITE_SERVER_URL ?? "ws://localhost:2567";
+  import.meta.env?.VITE_SERVER_URL ??
+  `ws://${globalThis.location?.hostname || "localhost"}:2567`;
+
+function describeConnectionError(error: unknown): string {
+  const message = error instanceof Error ? error.message : "";
+  if (/not found/i.test(message)) {
+    return "That room is closed. Check the code or ask for a new link.";
+  }
+  if (/locked|full/i.test(message)) {
+    return "That room is full.";
+  }
+  console.warn("[GameClient] Connection failed:", error);
+  return "Can't reach the game server. Try again in a moment.";
+}
 
 export class GameClient {
   private readonly client: Client;
@@ -179,30 +200,34 @@ export class GameClient {
     return this.snapshot;
   }
 
-  async joinOrCreate(name: string): Promise<void> {
+  async joinOrCreate(player: PlayerProfile): Promise<void> {
     await this.connectWith(() =>
-      this.client.joinOrCreate<SyncedRoomState>(GAME_ROOM_NAME, { name })
+      this.client.joinOrCreate<SyncedRoomState>(GAME_ROOM_NAME, player)
     );
   }
 
-  async createRoom(name: string): Promise<void> {
+  /** A room for friends: quick play never puts strangers in it. */
+  async createPrivateRoom(player: PlayerProfile): Promise<void> {
     await this.connectWith(() =>
-      this.client.create<SyncedRoomState>(GAME_ROOM_NAME, { name })
+      this.client.create<SyncedRoomState>(GAME_ROOM_NAME, {
+        ...player,
+        isPrivate: true,
+      })
     );
   }
 
-  async joinById(roomId: string, name: string): Promise<void> {
-    const trimmed = roomId.trim();
-    if (!trimmed) {
+  async joinByCode(input: string, player: PlayerProfile): Promise<void> {
+    const code = parseRoomCode(input);
+    if (!code) {
       this.updateSnapshot({
         status: "error",
-        error: "Please enter a valid Room ID.",
+        error: "Enter the room code your friend sent you.",
       });
       return;
     }
 
     await this.connectWith(() =>
-      this.client.joinById<SyncedRoomState>(trimmed, { name })
+      this.client.joinById<SyncedRoomState>(code, player)
     );
   }
 
@@ -361,8 +386,7 @@ export class GameClient {
         if (generation !== this.connectionGeneration) {
           return;
         }
-        const message =
-          err instanceof Error ? err.message : "Failed to connect to server.";
+        const message = describeConnectionError(err);
         this.updateSnapshot({
           status: "error",
           sessionId: null,

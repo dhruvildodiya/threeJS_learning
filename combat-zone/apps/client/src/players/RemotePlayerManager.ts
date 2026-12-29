@@ -112,6 +112,21 @@ export class RemotePlayerManager {
     this.syncPlayers(this.latestRemotePlayers, this.latestLocalSessionId);
   }
 
+  /** A character for the menus; the caller owns it. Null until models load. */
+  createDisplayPlayer(key: string, characterId: number): RemotePlayer | null {
+    if (!this.modelReady || this.isDisposed) {
+      return null;
+    }
+    return new RemotePlayer(
+      this.scene,
+      key,
+      PLAYER_ACCENT_COLORS[characterId % PLAYER_ACCENT_COLORS.length],
+      this.characters[characterId % CHARACTER_MODEL_URLS.length] ?? null,
+      this.weaponModels,
+      this.interpolationDelayMs
+    );
+  }
+
   private async tryLoad(
     url: string,
     signal: AbortSignal

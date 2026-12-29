@@ -149,6 +149,13 @@ export class RemotePlayer {
     );
   }
 
+  /** Stands still outside a match, such as in the lobby line-up. */
+  standAt(x: number, y: number, z: number, yaw: number, weaponId: string): void {
+    this.holdWeapon(weaponId);
+    this.rootGroup.position.set(x, y, z);
+    this.rootGroup.rotation.y = yaw;
+  }
+
   update(
     deltaSeconds: number,
     nowMs: number = performance.now(),

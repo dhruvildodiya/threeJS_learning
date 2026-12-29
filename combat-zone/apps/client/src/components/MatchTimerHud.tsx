@@ -45,10 +45,10 @@ export function MatchTimerHud({
 
   const timerClass =
     remainingSeconds <= GAME_CONFIG.matchCriticalTimeWarningSeconds
-      ? "match-timer-hud match-timer-critical"
+      ? "match-timer match-timer-critical"
       : remainingSeconds <= GAME_CONFIG.matchLowTimeWarningSeconds
-        ? "match-timer-hud match-timer-low"
-        : "match-timer-hud";
+        ? "match-timer match-timer-low"
+        : "match-timer";
 
   return (
     <div className={timerClass} role="timer" aria-label="Match Time Remaining">

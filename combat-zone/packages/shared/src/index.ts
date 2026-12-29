@@ -62,6 +62,12 @@ export interface RoomSummary {
 }
 
 export { PLAYER_NAME_MAX_LENGTH, sanitizePlayerName } from "./playerName.js";
+export {
+  CHARACTER_COUNT,
+  ROOM_CODE_LENGTH,
+  createRoomCode,
+  parseRoomCode,
+} from "./roomCode.js";
 
 export {
   ALLOWED_MATCH_TRANSITIONS,

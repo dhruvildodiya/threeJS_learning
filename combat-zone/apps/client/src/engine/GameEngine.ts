@@ -21,10 +21,13 @@ import {
   PhysicsWorld,
 } from "../physics/PhysicsWorld";
 import {
-  DEFAULT_CAMERA_FOV,
   FirstPersonCamera,
 } from "../player/FirstPersonCamera";
-import { InputManager, type WeaponSlotRequest } from "../player/InputManager";
+import {
+  InputManager,
+  type MovementInputState,
+  type WeaponSlotRequest,
+} from "../player/InputManager";
 import {
   PlayerController,
   type PlayerTelemetry,
@@ -65,8 +68,10 @@ import { createCamera } from "./createCamera";
 import { createRenderer } from "./createRenderer";
 import { SCENE_BACKGROUND_HEX, createScene } from "./createScene";
 import { FrameRenderer } from "./FrameRenderer";
+import { MenuStage, type StageLabel, type StageView } from "./MenuStage";
 import { NightSky } from "./NightSky";
-import type { GraphicsQuality } from "../settings";
+import type { MenuSound } from "../audio/menuSounds";
+import type { GameSettings } from "../settings";
 import {
   DEFAULT_ARENA_MODEL_URL,
   EnvironmentManager,
@@ -86,6 +91,14 @@ const CAMERA_PRESETS: Record<
   north: { position: [0, 10, -24], target: [0, 1.5, 0] },
   east: { position: [26, 9, 0], target: [0, 1.5, 0] },
   top: { position: [0, 36, 0.01], target: [0, 0, 0] },
+};
+
+const STANDING_STILL: MovementInputState = {
+  forward: 0,
+  strafe: 0,
+  sprint: false,
+  crouch: false,
+  jump: false,
 };
 
 export interface GameEngineOptions {
@@ -139,6 +152,7 @@ export class GameEngine {
   private readonly predictionReconciler = new PredictionReconciler();
   private readonly combatEvents = new CombatEventTracker();
   private readonly remotePlayers: RemotePlayerManager;
+  private readonly menuStage: MenuStage;
   private targetManager: TrainingTargetManager | null = null;
   private targetEffects: TargetEffectsManager | null = null;
   private readonly rayDirection = new THREE.Vector3();
@@ -190,6 +204,13 @@ export class GameEngine {
     this.remotePlayers.setFootstepListener((position, isSprinting) => {
       this.weaponAudio.playFootstep(position, isSprinting);
     });
+    this.menuStage = new MenuStage(
+      this.scene,
+      this.camera,
+      this.canvas,
+      (key, characterId) =>
+        this.remotePlayers.createDisplayPlayer(key, characterId)
+    );
     this.playerLifecycle = new PlayerLifecycle({
       onStateChange: (snapshot) => {
         this.options.onPlayerLifecycleChange?.(snapshot);
@@ -290,7 +311,7 @@ export class GameEngine {
     this.arenaColliders.buildFromMeshes(colliderMeshes);
 
     this.targetManager = new TrainingTargetManager(this.scene, physicsWorld);
-    this.targetManager.setActive(!this.isMultiplayerConnected);
+    this.refreshTargets();
     this.targetEffects = new TargetEffectsManager(this.scene);
 
     this.fpsCamera = new FirstPersonCamera(this.camera);
@@ -325,6 +346,35 @@ export class GameEngine {
     this.options.onPlayerLifecycleChange?.(this.playerLifecycle.getSnapshot());
   }
 
+  /** Shows the menu scene, or returns to first person with null. */
+  setMenuStage(view: StageView | null): void {
+    if (this.isDisposed) {
+      return;
+    }
+    const wasActive = this.menuStage.isActive();
+    this.menuStage.setView(view);
+    if (wasActive === (view !== null)) {
+      return;
+    }
+    this.refreshTargets();
+    this.weaponViewModels.setVisible(!view && this.cameraMode === "fps");
+    if (!view) {
+      this.fpsCamera?.resetZoom();
+      this.playerController?.syncCamera();
+    }
+  }
+
+  getStageLabels(): StageLabel[] {
+    return this.menuStage.getLabels();
+  }
+
+  /** Practice targets only stand in the arena while someone is practising. */
+  private refreshTargets(): void {
+    this.targetManager?.setActive(
+      !this.isMultiplayerConnected && !this.menuStage.isActive()
+    );
+  }
+
   setCameraMode(mode: CameraMode): void {
     if (this.isDisposed || this.cameraMode === mode) {
       return;
@@ -350,17 +400,18 @@ export class GameEngine {
     this.inputManager?.requestPointerLock();
   }
 
-  setMouseSensitivity(sensitivity: number): void {
-    this.fpsCamera?.setSensitivity(sensitivity);
+  applySettings(settings: GameSettings): void {
+    this.fpsCamera?.setSensitivity(settings.sensitivity);
+    this.fpsCamera?.setAimSensitivity(settings.aimSensitivity);
+    this.fpsCamera?.setFieldOfView(settings.fieldOfView);
+    this.inputManager?.setBindings(settings.bindings);
+    this.weaponAudio.setMasterVolume(settings.volume);
+    this.frameRenderer.setQuality(settings.graphics);
+    this.nightSky.setMotesVisible(settings.graphics === "high");
   }
 
-  setGraphicsQuality(quality: GraphicsQuality): void {
-    this.frameRenderer.setQuality(quality);
-    this.nightSky.setMotesVisible(quality === "high");
-  }
-
-  setMasterVolume(volume: number): void {
-    this.weaponAudio.setMasterVolume(volume);
+  playMenuSound(sound: MenuSound): void {
+    this.weaponAudio.playMenuSound(sound);
   }
 
   playHitConfirm(
@@ -583,7 +634,7 @@ export class GameEngine {
     if (!isConnected) {
       if (this.isMultiplayerConnected) {
         this.isMultiplayerConnected = false;
-        this.targetManager?.setActive(true);
+        this.refreshTargets();
         this.matchState = "WAITING";
         this.latestLocalServerState = null;
         this.serverLocalAlive = true;
@@ -603,7 +654,7 @@ export class GameEngine {
 
     const prevMatchState = this.matchState;
     this.isMultiplayerConnected = true;
-    this.targetManager?.setActive(false);
+    this.refreshTargets();
     this.matchState = matchState;
     this.latestLocalServerState = localPlayer;
 
@@ -611,7 +662,7 @@ export class GameEngine {
       return;
     }
 
-    if (prevMatchState === "FINISHED" && matchState === "WAITING") {
+    if (prevMatchState === "FINISHED" && matchState !== "FINISHED") {
       this.predictionReconciler.reset();
       this.movementSequence = 0;
       this.shotSequence = 0;
@@ -620,6 +671,24 @@ export class GameEngine {
       this.weaponEffects.clearTemporaryEffects();
       this.combatEvents.reset();
       this.playerController.clearVisualCorrection();
+    }
+
+    if (prevMatchState !== "COUNTDOWN" && matchState === "COUNTDOWN") {
+      // Count down at the real spawn, so "GO" does not teleport anyone.
+      this.playerController.spawnAt(
+        new THREE.Vector3(
+          localPlayer.positionX,
+          localPlayer.positionY,
+          localPlayer.positionZ
+        ),
+        new THREE.Quaternion().setFromAxisAngle(
+          new THREE.Vector3(0, 1, 0),
+          localPlayer.yaw
+        )
+      );
+      this.playerController.syncCamera();
+      this.cancelWeaponHandling();
+      this.weaponEffects.clearTemporaryEffects();
     }
 
     if (prevMatchState !== "IN_PROGRESS" && matchState === "IN_PROGRESS") {
@@ -710,6 +779,7 @@ export class GameEngine {
 
     this.playerLifecycle.dispose();
     this.predictionReconciler.reset();
+    this.menuStage.dispose();
     this.remotePlayers.dispose();
 
     this.targetEffects?.dispose();
@@ -806,6 +876,17 @@ export class GameEngine {
     );
   }
 
+  private updateZoom(
+    aimFov: number | null,
+    widening: number,
+    deltaSeconds: number
+  ): void {
+    if (this.fpsCamera) {
+      this.fpsCamera.updateZoom(aimFov, widening, deltaSeconds);
+      this.weaponViewModels.setLensScale(this.fpsCamera.getViewModelScale());
+    }
+  }
+
   /** Crosshair gap mirrors real accuracy; written straight to CSS to skip React. */
   private publishCrosshairSpread(spreadRadians: number): void {
     const halfFov = THREE.MathUtils.degToRad(this.camera.fov / 2);
@@ -830,6 +911,19 @@ export class GameEngine {
       const deltaSeconds = (nowMs - this.lastFrameTimeMs) / 1000;
       this.lastFrameTimeMs = nowMs;
 
+      if (this.cameraMode === "fps" && this.menuStage.isActive()) {
+        // Keys and clicks made in the menus must not carry into the game.
+        this.inputManager?.consumeWeaponSlotRequest();
+        this.inputManager?.consumeWeaponInput();
+        this.inputManager?.consumeMouseDelta();
+        this.menuStage.update(deltaSeconds);
+        this.weaponEffects.update(deltaSeconds);
+        this.nightSky.update(deltaSeconds);
+        this.frameRenderer.render();
+        this.animationFrameId = requestAnimationFrame(tick);
+        return;
+      }
+
       if (
         this.cameraMode === "fps" &&
         this.physicsWorld &&
@@ -848,7 +942,7 @@ export class GameEngine {
           this.inputManager.consumeWeaponInput();
           this.inputManager.consumeMouseDelta();
           this.fpsCamera.updateRecoil(deltaSeconds);
-          this.fpsCamera.updateZoom(DEFAULT_CAMERA_FOV, deltaSeconds);
+          this.updateZoom(null, 0, deltaSeconds);
           this.playerController.applyVisualSmoothing(deltaSeconds);
           this.playerController.syncCamera();
           this.weaponEffects.update(deltaSeconds);
@@ -931,19 +1025,20 @@ export class GameEngine {
         }
 
         const stance = this.playerController.getStance();
-        const targetFov =
-          isAiming && equipped
-            ? equipped.definition.adsFov
-            : DEFAULT_CAMERA_FOV + (stance.isSprinting && stance.isMoving ? 5 : 0);
         const spread = equipped
           ? computeSpreadRadians(equipped.definition, { ...stance, isAiming })
           : 0;
         this.publishCrosshairSpread(spread);
-        this.fpsCamera.updateZoom(targetFov, deltaSeconds);
+        this.updateZoom(
+          isAiming && equipped ? equipped.definition.adsFov : null,
+          stance.isSprinting && stance.isMoving ? 5 : 0,
+          deltaSeconds
+        );
 
         let firedWeapon = null;
         if (this.isMultiplayerConnected) {
           if (
+            this.matchState === "IN_PROGRESS" &&
             equipped &&
             !equipped.isReloading &&
             equipped.ammoInMagazine > 0
@@ -961,18 +1056,16 @@ export class GameEngine {
               const dueAtMs = this.lastMultiplayerFireAtMs + cooldownMs;
               this.lastMultiplayerFireAtMs =
                 nowMs - dueAtMs < 34 ? dueAtMs : nowMs;
-              if (this.matchState === "IN_PROGRESS") {
-                const { yaw, pitch } = this.fpsCamera.getAimOrientation();
-                const viewTick = this.remotePlayers.getViewTick();
-                this.options.onWeaponFireRequest?.({
-                  shotSequence: this.shotSequence,
-                  yaw,
-                  pitch,
-                  isNewTriggerPress: firePressed,
-                  isAiming,
-                  ...(viewTick !== null ? { viewTick } : {}),
-                });
-              }
+              const { yaw, pitch } = this.fpsCamera.getAimOrientation();
+              const viewTick = this.remotePlayers.getViewTick();
+              this.options.onWeaponFireRequest?.({
+                shotSequence: this.shotSequence,
+                yaw,
+                pitch,
+                isNewTriggerPress: firePressed,
+                isAiming,
+                ...(viewTick !== null ? { viewTick } : {}),
+              });
               firedWeapon = equipped;
             }
           }
@@ -1060,7 +1153,11 @@ export class GameEngine {
 
         const controller = this.playerController;
         const { inputManager } = this;
-        const inputState = inputManager.getMovementInput();
+        // Everyone holds position until the countdown ends.
+        const inputState =
+          this.isMultiplayerConnected && this.matchState !== "IN_PROGRESS"
+            ? STANDING_STILL
+            : inputManager.getMovementInput();
         const camera = this.fpsCamera;
 
         this.physicsWorld.step(deltaSeconds, (fixedDt) => {

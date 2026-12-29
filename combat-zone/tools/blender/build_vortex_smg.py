@@ -51,6 +51,7 @@ HANDLE, _ = w.hold("L", (0.72, 0.42, 0.10), (0.25, -0.95, 0.05), (0.012, 0.118, 
 PULL, LOCK = 0.068, 42
 LOCKED = shift(0, -PULL, 0) @ turn("Y", LOCK, (0, 0, AXIS_Z))
 top = LOCKED @ KNOB
+HANDLE_UP, _ = w.hold("L", (0.80, 0.52, 0.22), (0.25, -0.95, 0.05), (0.012, 0.118, -0.024), top)  # the handle turns in the fingers
 SLAP_UP, _ = w.hold("L", (0.80, 0.58, 0.10), (0.12, 0.05, -1), (0.004, 0.082, -0.020), top + V((-0.022, 0.005, 0.075)))
 SLAP_HIT, _ = w.hold("L", (0.84, 0.52, -0.06), (0.10, 0.05, -1), (0.004, 0.082, -0.020), top + V((-0.006, 0.004, 0.006)))
 SLAP_LOW, _ = w.hold("L", (0.82, 0.54, -0.16), (0.10, 0.05, -1), (0.004, 0.060, -0.020), top + V((-0.040, 0.020, -0.045)))
@@ -72,7 +73,7 @@ w.bake_reload(1.8, body([
     (1.46, (-0.016, -0.006, 0.002), (-5, -3, -10)), (1.60, (-0.004, 0.002, 0.002), (1, 0, -1)), (1.8, (0, 0, 0), (0, 0, 0))]),
     {"bolt": handle, "mag": [(0, Matrix()), (0.61, Matrix()), (0.72, OUT), (0.85, MAG_AWAY), (0.90, MAG_AWAY), (1.05, shift(0, 0.004, -0.095)), (1.10, shift(0, 0.002, -0.090)), (1.17, Matrix())]},
     [(0, ("gun", GUARD), GUARD_C), (0.04, ("gun", GUARD), GUARD_C), (0.13, ("gun", shift(-0.045, 0.02, -0.01) @ HANDLE), OPEN), (0.22, ("bolt", HANDLE), HOOK),
-     (0.41, ("bolt", HANDLE), HOOK), (0.49, ("gun", shift(-0.07, 0, -0.05) @ LOCKED @ HANDLE), OPEN), (0.56, ("gun", shift(-0.045, 0, 0) @ MAG), OPEN), (0.60, ("mag", MAG), MAG_C),
+     (0.35, ("bolt", HANDLE), HOOK), (0.41, ("gun", HANDLE_UP), HOOK), (0.49, ("gun", shift(-0.07, 0, -0.05) @ HANDLE_UP), OPEN), (0.56, ("gun", shift(-0.045, 0, 0) @ MAG), OPEN), (0.60, ("mag", MAG), MAG_C),
      (1.18, ("mag", MAG), MAG_C), (1.24, ("gun", shift(-0.055, 0, 0.01) @ MAG), OPEN), (1.35, ("gun", SLAP_UP), FLAT), (1.40, ("gun", SLAP_HIT), FLAT), (1.45, ("gun", SLAP_LOW), FLAT),
      (1.53, ("gun", shift(-0.05, 0, -0.01) @ GUARD), OPEN), (1.66, ("gun", GUARD), GUARD_C), (1.8, ("gun", GUARD), GUARD_C)])
 w.finish((0, 0.430, 0.088), (0.032, 0.075, 0.094), SIGHT)

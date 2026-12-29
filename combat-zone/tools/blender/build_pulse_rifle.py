@@ -131,6 +131,8 @@ for objs in parts.values():
 rig = Rig([("gun", (0, 0, 0), "root"), ("mag", (0, 0, 0), "gun"), ("bolt", (0, 0, 0), "gun"),
            ("trigger", (0, 0.040, 0.040), "gun")])
 
+REST_POS = Vector((0.125, 0.43, -0.205))
+rig.carry = Matrix.Translation(REST_POS)
 solid = shape_of([o for objs in gun_objects.values() for o in objs])
 R_GRIP, R_CURL, R_PULL = pistol_grip(rig, shape_of([grip]), solid, THUMB_WRAPPED, "pulse_rifle")
 L_GUARD, L_GUARD_CURL = cradle(rig, grip_fit.SOLIDS[handguard[0].name], shape_of(handguard), solid, 0.285, "pulse_rifle")
@@ -150,7 +152,6 @@ def gun_matrix(pos, rot):
     return m
 
 
-REST_POS = Vector((0.125, 0.43, -0.205))
 V = Vector
 
 
@@ -169,8 +170,10 @@ def bake(name, seconds, sample):
     rig.obj.animation_data_create()
     rig.obj.animation_data.action = action
     last = {}
+    rig.start_clip()
     for f in range(round(seconds * FPS) + 1):
         rig.key(sample(f / FPS), f, last)
+    rig.end_clip(name)
     track = rig.obj.animation_data.nla_tracks.new()
     track.name = name
     track.strips.new(name, 0, action)
@@ -237,7 +240,7 @@ def reload(t):
     for (t0, s0, c0), (t1, s1, c1) in zip(HAND, HAND[1:]):
         if t <= t1 + 1e-6:
             u = smooth(t, t0, t1)
-            return compose(gun, mix(spots[s0], spots[s1], u), curl_mix(c0, c1, u), mag=mag_m, bolt=pull)
+            return compose(gun, mix_hand(spots[s0], spots[s1], u, turns_outward(gun.inverted() @ spots[s0], gun.inverted() @ spots[s1], "L")), curl_mix(c0, c1, u), mag=mag_m, bolt=pull)
 
 
 # --- Skin, bake, export -----------------------------------------------------------

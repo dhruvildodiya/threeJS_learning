@@ -7,7 +7,7 @@ any point on the hand to the gun is cheap and precise.
 import math
 import numpy as np
 from mathutils import Matrix
-from viewmodel_rig import FINGER_NAMES, HAND_SCALE, finger_joints
+from viewmodel_rig import FINGER_NAMES, HAND_SCALE, finger_joints, wrist_bend
 
 SOLIDS = {}  # object name -> primitive
 
@@ -146,12 +146,13 @@ class Hand:
 
 
 def fit(rig, side, start, natural, held, obstacles, targets=None, touch=FINGER_NAMES, palm_touch=((1, 0.0),), palm_weight=1.0,
-        hold=1.0, fixed_hand=False, only=None, label=""):
+        hold=1.0, fixed_hand=False, only=None, wrist=1.0, label=""):
     """Returns (hand matrix, curls).
 
     start: first guess of the hand matrix; natural: finger -> relaxed angles.
     held: Shape the pads must rest on; obstacles: Shape nothing may enter.
     targets: finger -> ((x, y, z), tolerance) for the pad centre.
+    wrist: how strongly to keep the hand in line with the forearm (rig.carry: gun to camera).
     palm_touch: indices of palm spheres that should touch, as (index, gap).
     """
     hand = Hand(rig, side)
@@ -177,6 +178,10 @@ def fit(rig, side, start, natural, held, obstacles, targets=None, touch=FINGER_N
             curls[n] = angles[i * ANGLES:(i + 1) * ANGLES]
         return m, curls
 
+    def bend(m):
+        world = rig.carry @ Matrix(m.tolist())
+        return wrist_bend(world, world.translation - rig.arm(side, world.translation)[1])
+
     def residuals(x, firm=1.0):
         m, curls = unpack(x)
         pts, radii = hand.points(m, curls)
@@ -195,7 +200,8 @@ def fit(rig, side, start, natural, held, obstacles, targets=None, touch=FINGER_N
             palm = held.distance(pts[35:]) - radii[35:]
             out.append(np.array([(palm[i] - g) / 0.003 * palm_weight for i, g in palm_touch]))
             out.append(x[:3] / 100 / 0.018)
-            out.append(x[3:6] / 10 / math.radians(16))
+            out.append(x[3:6] / 10 / math.radians(22))
+            out.append(np.array(bend(m)) / (8, 13) * wrist)
         raw = x[move:] * 10
         out.append((raw - want) / soft)
         out.append((np.minimum(raw - lo, 0) + np.maximum(raw - hi, 0)) / 1.5)
@@ -263,6 +269,7 @@ def fit(rig, side, start, natural, held, obstacles, targets=None, touch=FINGER_N
     tips = {n: round(float(gap[i * 7 + 5:i * 7 + 7].min()), 1) for i, n in enumerate(FINGER_NAMES)}
     print("GRIP", label, side, "cost %.1f" % cost, "of", [round(t[0]) for t in tries], "deepest %.1f mm" % clear.min(), "tip gaps", tips,
           {n: [round(a) for a in curls[n]] for n in names})
+    print("GRIP", label, side, "wrist bend sideways %.0f, up/down %.0f" % bend(m))
     for n, (at, tol) in targets.items():
         miss = np.linalg.norm(pts[FINGER_NAMES.index(n) * 7 + 6] - np.array(at)) * 1000
         print("GRIP", label, side, n, "is %.1f mm from its target" % miss)

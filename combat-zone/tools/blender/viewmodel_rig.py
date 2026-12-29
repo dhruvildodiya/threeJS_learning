@@ -5,7 +5,16 @@ from mathutils import Matrix, Vector, noise
 from mathutils.bvhtree import BVHTree
 
 UPPER, FORE = 0.33, 0.30
-SHOULDER = {"R": Vector((0.21, -0.04, -0.33)), "L": Vector((-0.13, 0.06, -0.33))}
+SHOULDER = {"R": Vector((0.21, -0.17, -0.34)), "L": Vector((-0.20, 0.02, -0.34))}
+# Where each elbow hangs, and how far a wrist may bend: sideways, then up or down (degrees).
+ELBOW = {"R": Vector((0.40, -0.15, -0.90)), "L": Vector((-0.40, -0.20, -0.90))}
+WRIST_LIMIT = (24, 40)
+NEUTRAL_ROLL = {"R": 80, "L": 230}  # palm facing inwards, thumb up: the untwisted forearm, degrees
+FOREARM_SWING = 22  # how far a forearm leaves its natural line to ease the wrist, degrees
+ELBOW_HEIGHT = -0.13  # highest an elbow may rise, below eye level (m)
+# Same side of the arm as ELBOW, but square to the usual forearm direction, so the twist
+# stays well defined wherever the hand reaches.
+TWIST_REFERENCE = {"R": Vector((0.13, 0.39, -0.63)), "L": Vector((-0.23, 0.42, -0.40))}
 HAND_SCALE = 1.06
 
 # Right hand, wrist at the origin, fingers +Y, palm facing -Z, thumb towards -X.
@@ -37,6 +46,23 @@ def finger_joints(name):
 def finger_back(name):
     """Direction the back of the finger faces; curling moves away from it."""
     return Vector((-0.55, -0.2, 0.75)) if name == "thumb" else Vector((0, 0, 1))
+
+
+def wrist_bend(hand, forearm):
+    """Degrees (sideways, up/down) between a hand matrix and a forearm direction; 0, 0 is straight."""
+    d = (hand.to_3x3().inverted() @ forearm).normalized()
+    side = math.hypot(d.x, d.z)
+    angle = math.degrees(math.atan2(side, d.y))
+    return (angle * d.x / side, angle * d.z / side) if side > 1e-6 else (0.0, 0.0)
+
+
+def bent_forearm(hand, sideways, updown):
+    """Inverse of wrist_bend: the forearm direction for a given bend."""
+    angle = math.hypot(sideways, updown)
+    if angle < 1e-6:
+        return hand.to_3x3() @ Vector((0, 1, 0))
+    r = math.sin(math.radians(angle)) / angle
+    return hand.to_3x3() @ Vector((sideways * r, math.cos(math.radians(angle)), updown * r))
 
 
 def curl_mix(a, b, u):
@@ -347,25 +373,55 @@ class Rig:
             prev = b
         return out
 
+    def start_clip(self):
+        self.rolls = {}
+
+    def end_clip(self, name):
+        for side, track in self.rolls.items():
+            low, high = math.degrees(min(track)), math.degrees(max(track))
+            print(f"TWIST {name} {side} {low:.0f} to {high:.0f}")
+            if abs(track[-1] - track[0]) > math.pi:
+                raise RuntimeError(f"{name}: arm {side} ends a full turn off")
+
+    def arm(self, side, wrist, offset=None):
+        """Natural shoulder and elbow positions for a wrist position."""
+        a = SHOULDER[side] + (offset or Vector())
+        d = wrist - a
+        reach = UPPER + FORE - 0.004
+        if d.length > reach:  # let the shoulder follow instead of stretching the arm
+            a = wrist - d.normalized() * reach
+            d = wrist - a
+        n = d.normalized()
+        pole = ELBOW[side]
+        pole = (pole - n * pole.dot(n)).normalized()
+        along = (UPPER ** 2 - FORE ** 2 + d.length ** 2) / (2 * d.length)
+        return a, a + n * along + pole * math.sqrt(max(0, UPPER ** 2 - along ** 2))
+
     def solve(self, hands, curls, gun, shoulders=None):
         """All bone matrices. hands: side -> matrix, curls: side -> finger -> 3 angles, gun: bone -> matrix."""
         pose = {"root": Matrix()}
         for side in "RL":
             hand = hands[side]
-            a = SHOULDER[side].copy()
-            if shoulders:
-                a += shoulders[side]
+            a, e = self.arm(side, hand.translation, shoulders[side] if shoulders else None)
             w = hand.translation
-            d = w - a
-            reach = UPPER + FORE - 0.004
-            if d.length > reach:  # let the shoulder follow instead of stretching the arm
-                a = w - d.normalized() * reach
-                d = w - a
-            pole = Vector((0.75 if side == "R" else -0.8, -0.15, -0.65))
-            n = d.normalized()
-            pole = (pole - n * pole.dot(n)).normalized()
-            along = (UPPER ** 2 - FORE ** 2 + d.length ** 2) / (2 * d.length)
-            e = a + n * along + pole * math.sqrt(max(0, UPPER ** 2 - along ** 2))
+            # The wrist only bends so far; past that the elbow follows the hand, and the
+            # shoulder (always out of view) follows the elbow.
+            bend = wrist_bend(hand, w - e)
+            k = math.hypot(bend[0] / WRIST_LIMIT[0], bend[1] / WRIST_LIMIT[1])
+            if k > 0.6:
+                s = (0.6 + 0.4 * (1 - math.exp(-(k - 0.6) / 0.4))) / k
+                natural = (w - e).normalized()
+                swing = natural.rotation_difference(bent_forearm(hand, bend[0] * s, bend[1] * s))
+                limit = math.radians(FOREARM_SWING)
+                f = Matrix.Rotation(limit * math.tanh(swing.angle / limit), 3, swing.axis) @ natural
+                e = w - f * FORE
+            # Reaching over the gun, the elbow stays low instead of lifting into view.
+            f = (w - e) / FORE
+            least = min(0.9, (w.z - ELBOW_HEIGHT) / FORE)
+            rise = min(0.95, (f.z + least + math.sqrt((f.z - least) ** 2 + 0.004)) / 2)
+            flat = Vector((f.x, f.y, 0)).normalized() * math.sqrt(1 - rise * rise)
+            e = w - Vector((flat.x, flat.y, rise)) * FORE
+            a = e + (a - e).normalized() * UPPER
 
             def frame(p, q, x):
                 y = (q - p).normalized()
@@ -374,14 +430,20 @@ class Rig:
                 m.translation = p
                 return m
             # Neutral roll: elbow hinge is square to the arm plane.
-            hinge = pole.cross(n) * (1 if side == "R" else 1)
-            pose[f"upper.{side}"] = frame(a, e, hinge)
-            fore = frame(e, w, hinge)
+            hinge = TWIST_REFERENCE[side].cross(w - e).normalized()
+            # Twist is measured from thumb-up, half way between palm up and palm down.
+            neutral = Matrix.Rotation(math.radians(NEUTRAL_ROLL[side]), 4, "Y")
+            pose[f"upper.{side}"] = frame(a, e, hinge) @ neutral
+            fore = frame(e, w, hinge) @ neutral
             hx = hand.to_3x3() @ Vector((1, 0, 0))
             fy = (w - e).normalized()
             hx = hx - fy * hx.dot(fy)
             local = fore.to_3x3().inverted() @ hx
             roll = math.atan2(-local.z, local.x)
+            # Follow the twist from frame to frame, so it never wraps round in one jump.
+            track = self.rolls.setdefault(side, [])
+            roll += math.tau * round(((track[-1] if track else 0) - roll) / math.tau)
+            track.append(roll)
             pose[f"fore.{side}"] = fore @ Matrix.Rotation(roll * 0.15, 4, "Y")
             pose[f"twist1.{side}"] = fore @ Matrix.Rotation(roll * 0.55, 4, "Y")
             pose[f"twist2.{side}"] = fore @ Matrix.Rotation(roll, 4, "Y")
@@ -514,6 +576,26 @@ class Track:
 def mix(a, b, u):
     """Blend two rigid matrices."""
     m = a.to_quaternion().slerp(b.to_quaternion(), u).to_matrix().to_4x4()
+    m.translation = a.translation.lerp(b.translation, u)
+    return m
+
+
+def turns_outward(a, b, side):
+    """True if the short way between two hand poses turns the palm away from the body."""
+    palm = mix(a, b, 0.5).to_3x3() @ Vector((0, 0, -1))
+    turn = (a.to_3x3().inverted() @ b.to_3x3()).to_quaternion().angle
+    return min(turn, math.tau - turn) > math.radians(100) and palm.x * (-1 if side == "L" else 1) > 0.3
+
+
+def mix_hand(a, b, u, long_way=False):
+    """Blend two hand poses, optionally turning the long way round."""
+    if not long_way:
+        return mix(a, b, u)
+    turn = (a.to_3x3().inverted() @ b.to_3x3()).to_quaternion()
+    angle = turn.angle - (math.tau if turn.angle < math.pi else 0)
+    if turn.angle >= math.pi:  # the axis already describes the long way
+        angle = turn.angle
+    m = (a.to_3x3() @ Matrix.Rotation(angle * u, 3, turn.axis)).to_4x4()
     m.translation = a.translation.lerp(b.translation, u)
     return m
 

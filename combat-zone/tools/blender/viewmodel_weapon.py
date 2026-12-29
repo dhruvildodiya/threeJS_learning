@@ -141,6 +141,7 @@ class Weapon:
                 shade(o, 32)
         self.rig = Rig([("gun", (0, 0, 0), "root"), ("trigger", (0, 0.040, 0.040), "gun")]
                        + [(b, (0, 0, 0), "gun") for b in self.moving])
+        self.rig.carry = Matrix.Translation(self.rest_pos)
         self.solid = shape_of([o for objs in self.parts.values() for o in objs])
         self.right, self.right_curl, self.right_pull = pistol_grip(self.rig, shape_of([grip_box]), self.solid, thumb, self.name)
 
@@ -182,9 +183,11 @@ class Weapon:
         obj.animation_data_create()
         obj.animation_data.action = action
         last = {}
+        self.rig.start_clip()
         for f in range(round(seconds * FPS) + 1):
             pose, scales = sample(min(seconds, f / FPS))
             self.rig.key(pose, f, last, scales)
+        self.rig.end_clip(f"{self.name} {name}")
         track = obj.animation_data.nla_tracks.new()
         track.name = name
         track.strips.new(name, 0, action)
@@ -207,7 +210,7 @@ class Weapon:
             p, r = body(t) if body else (V((0, 0, 0)), V((0, 0, 0)))
             gun = gun_matrix(self.rest_pos + V((0, -kick[0] * k, 0)) + p, (r[0] + kick[1] * k, r[1], r[2]))
             now = {b: f(t, k) for b, f in (parts or {}).items()}
-            return self.frame(gun, now, self._hand(left, t, gun, now), self._hand(right, t, gun, now), 14 * k, k), scales or {}
+            return self.frame(gun, now, self._hand("L", left, t, gun, now), self._hand("R", right, t, gun, now), 14 * k, k), scales or {}
         self.bake("fire", seconds, sample)
 
     def bake_reload(self, seconds, body, parts, left, right=None, scales=None):
@@ -217,19 +220,20 @@ class Weapon:
             gun = gun_matrix(self.rest_pos + p, r)
             now = {b: k(t) if callable(k) else eased(k, t, mix) for b, k in parts.items()}
             size = {b: eased(k, t, lambda a, c, u: a + (c - a) * u) for b, k in (scales or {}).items()}
-            return self.frame(gun, now, self._hand(left, t, gun, now), self._hand(right, t, gun, now)), size
+            return self.frame(gun, now, self._hand("L", left, t, gun, now), self._hand("R", right, t, gun, now)), size
         self.bake("reload", seconds, sample)
 
     @staticmethod
-    def _hand(keys, t, gun, parts):
+    def _hand(side, keys, t, gun, parts):
         """keys: (time, (bone, matrix), curls); a hand sticks to whichever part it holds."""
         if not keys:
             return None
         def world(spot):
             return gun @ parts.get(spot[0], Matrix()) @ spot[1]
-        def blend(a, b, u):
-            return mix(a[0], b[0], u), curl_mix(a[1], b[1], u)
-        return eased([(time, (world(spot), curls)) for time, spot, curls in keys], t, blend)
+        for (t0, a, ca), (t1, b, cb) in zip(keys, keys[1:]):
+            if t <= t1 or t1 == keys[-1][0]:
+                u = smooth(t, t0, t1)
+                return mix_hand(world(a), world(b), u, turns_outward(a[1], b[1], side)), curl_mix(ca, cb, u)
 
     # --- Output ----------------------------------------------------------------------
     def finish(self, muzzle, eject, sight):

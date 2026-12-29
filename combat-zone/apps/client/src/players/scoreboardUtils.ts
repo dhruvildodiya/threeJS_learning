@@ -52,6 +52,17 @@ export function sortScoreboardPlayers(
   });
 }
 
+/** Equal kills share a rank. */
+export function rankScoreboardPlayers(
+  players: readonly PlayerStateSnapshot[]
+): { player: PlayerStateSnapshot; rank: number }[] {
+  const sorted = sortScoreboardPlayers(players);
+  return sorted.map((player) => ({
+    player,
+    rank: sorted.findIndex((other) => other.score === player.score) + 1,
+  }));
+}
+
 export function pruneKillFeedEntries(
   entries: readonly KillFeedEntry[],
   nowMs: number

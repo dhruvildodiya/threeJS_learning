@@ -22,6 +22,7 @@ import {
   type CameraMode,
   type CameraPreset,
 } from "../engine/GameEngine";
+import type { StageLabel, StageView } from "../engine/MenuStage";
 import type { PlayerTelemetry } from "../player/PlayerController";
 import type { PlayerLifecycleSnapshot } from "../player/PlayerLifecycle";
 import type { PredictionDiagnostics } from "../player/PredictionReconciler";
@@ -33,19 +34,23 @@ import type { RemoteInterpolationDiagnostics } from "../players/RemotePlayerMana
 import {
   addKillFeedEntry,
   formatPlayerName,
-  formatWeaponName,
   pruneKillFeedEntries,
-  sortScoreboardPlayers,
   type KillFeedEntry,
 } from "../players/scoreboardUtils";
 import { KillAnnouncer } from "../players/killAnnouncer";
 import { estimateServerNow } from "../players/serverClock";
 import type { GameSettings } from "../settings";
-import { shouldShowMatchResults } from "../players/matchResultsUtils";
+import { resolveMatchResultHeader } from "../players/matchResultsUtils";
 import type { TargetAimInfo } from "../targets/TrainingTargetManager";
 import type { WeaponManagerSnapshot } from "../weapons/WeaponManager";
-import { MatchResultsScreen } from "./MatchResultsScreen";
-import { MatchTimerHud } from "./MatchTimerHud";
+import type { MenuSound } from "../audio/menuSounds";
+import { codeOf } from "../player/keyBindings";
+import { CombatHud } from "./hud/CombatHud";
+import { Crosshair } from "./hud/Crosshair";
+import { DeathScreen, type KillerInfo } from "./hud/DeathScreen";
+import { KillFeed } from "./hud/KillFeed";
+import { ScoreHud } from "./hud/ScoreHud";
+import { Scoreboard } from "./hud/Scoreboard";
 
 const PRESETS: readonly { id: CameraPreset; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -57,6 +62,8 @@ const PRESETS: readonly { id: CameraPreset; label: string }[] = [
 /** The few engine controls the menus need. */
 export interface EngineApi {
   requestPointerLock(): void;
+  getStageLabels(): StageLabel[];
+  playMenuSound(sound: MenuSound): void;
 }
 
 interface Announcement {
@@ -70,10 +77,13 @@ export interface ArenaViewportProps {
   settings: GameSettings;
   onPointerLockChange: (locked: boolean) => void;
   isHudVisible: boolean;
+  /** The scene behind the menus; null while playing. */
+  stageView: StageView | null;
+  onReady: () => void;
   isReconnecting?: boolean;
   serverTick?: number | null;
-  lobbyReturnAtMs?: number;
-  onLeave?: () => void;
+  /** The results menu has taken over the screen. */
+  isShowingResults: boolean;
   players?: readonly PlayerStateSnapshot[];
   remotePlayers?: readonly PlayerStateSnapshot[];
   localPlayer?: PlayerStateSnapshot | null;
@@ -84,10 +94,6 @@ export interface ArenaViewportProps {
   countdownEndsAtMs?: number;
   matchEndsAtMs?: number;
   matchResult?: MatchResult | null;
-  rematchVoteCount?: number;
-  rematchRequiredVotes?: number;
-  canRematch?: boolean;
-  onRematchVote?: (vote: boolean) => void;
   onMovementInput?: (input: MovementInput) => void;
   onWeaponSwitchRequest?: (weaponId: WeaponId) => void;
   onWeaponReloadRequest?: () => void;
@@ -114,10 +120,11 @@ export function ArenaViewport({
   settings,
   onPointerLockChange,
   isHudVisible,
+  stageView,
+  onReady,
   isReconnecting = false,
   serverTick = null,
-  lobbyReturnAtMs = 0,
-  onLeave,
+  isShowingResults,
   players = [],
   remotePlayers = [],
   localPlayer = null,
@@ -128,10 +135,6 @@ export function ArenaViewport({
   countdownEndsAtMs = 0,
   matchEndsAtMs = 0,
   matchResult = null,
-  rematchVoteCount = 0,
-  rematchRequiredVotes = 0,
-  canRematch = false,
-  onRematchVote,
   onMovementInput,
   onWeaponSwitchRequest,
   onWeaponReloadRequest,
@@ -156,18 +159,21 @@ export function ArenaViewport({
   const [activePreset, setActivePreset] = useState<CameraPreset>("overview");
   const [isPointerLocked, setIsPointerLocked] = useState(false);
   const [showDebug, setShowDebug] = useState(false);
+  const scoreboardKey = settings.bindings.scoreboard;
   const [hitDamage, setHitDamage] = useState<{
     id: number;
     amount: number;
     isHeadshot: boolean;
   } | null>(null);
   const [announcement, setAnnouncement] = useState<Announcement | null>(null);
-  const [killedBy, setKilledBy] = useState<string | null>(null);
+  const [killer, setKiller] = useState<KillerInfo | null>(null);
   const announcerRef = useRef(new KillAnnouncer());
   const playersRef = useRef(players);
   playersRef.current = players;
   const onPointerLockChangeRef = useRef(onPointerLockChange);
   onPointerLockChangeRef.current = onPointerLockChange;
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
   const [spawnNames, setSpawnNames] = useState<readonly string[]>([]);
   const [telemetry, setTelemetry] = useState<PlayerTelemetry | null>(null);
   const [weaponState, setWeaponState] = useState<WeaponManagerSnapshot | null>(
@@ -190,17 +196,15 @@ export function ArenaViewport({
     number | null
   >(null);
   const [mpRespawnRemaining, setMpRespawnRemaining] = useState(0);
+  const [respawnDelay, setRespawnDelay] = useState<number>(
+    GAME_CONFIG.respawnDelaySeconds
+  );
   const [countdownDisplay, setCountdownDisplay] = useState<number | null>(null);
   const [matchBanner, setMatchBanner] = useState<
-    "GO!" | "Countdown cancelled" | "TIME UP" | "SCORE LIMIT REACHED" | null
+    "GO!" | "Countdown cancelled" | null
   >(null);
   const [killFeed, setKillFeed] = useState<KillFeedEntry[]>([]);
   const [isScoreboardOpen, setIsScoreboardOpen] = useState(false);
-  const showMatchResults = shouldShowMatchResults(
-    isMultiplayerConnected,
-    matchState,
-    matchResult
-  );
   const hitTimerRef = useRef<number | null>(null);
   const killTimerRef = useRef<number | null>(null);
   const damageTimerRef = useRef<number | null>(null);
@@ -268,6 +272,8 @@ export function ArenaViewport({
     engineRef.current = engine;
     engineApiRef.current = {
       requestPointerLock: () => engine.requestPointerLock(),
+      getStageLabels: () => engine.getStageLabels(),
+      playMenuSound: (sound) => engine.playMenuSound(sound),
     };
     void engine.start();
 
@@ -295,15 +301,18 @@ export function ArenaViewport({
   }, []);
 
   useEffect(() => {
-    engineRef.current?.setMouseSensitivity(settings.sensitivity);
-    engineRef.current?.setMasterVolume(settings.volume);
-    engineRef.current?.setGraphicsQuality(settings.graphics);
-  }, [
-    settings.sensitivity,
-    settings.volume,
-    settings.graphics,
-    envStatus,
-  ]);
+    engineRef.current?.setMenuStage(stageView);
+  }, [stageView]);
+
+  useEffect(() => {
+    if (envStatus.source !== "loading") {
+      onReadyRef.current();
+    }
+  }, [envStatus]);
+
+  useEffect(() => {
+    engineRef.current?.applySettings(settings);
+  }, [settings, envStatus]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -341,13 +350,14 @@ export function ArenaViewport({
   useEffect(() => {
     engineRef.current?.syncRemotePlayers(
       // Until the match starts the local camera is not at its server spawn.
-      matchState === "WAITING" || matchState === "COUNTDOWN"
-        ? []
-        : remotePlayers,
+      // Afterwards everyone moves to the results line-up.
+      matchState === "IN_PROGRESS" || (matchState === "FINISHED" && !isShowingResults)
+        ? remotePlayers
+        : [],
       localSessionId,
       serverTick
     );
-  }, [remotePlayers, localSessionId, serverTick, matchState]);
+  }, [remotePlayers, localSessionId, serverTick, matchState, isShowingResults]);
 
   useEffect(() => {
     engineRef.current?.syncLocalPlayerState(
@@ -370,7 +380,7 @@ export function ArenaViewport({
     if (prev === "COUNTDOWN" && matchState === "IN_PROGRESS") {
       uiEventTrackerRef.current.reset();
       announcerRef.current.reset();
-      setKilledBy(null);
+      setKiller(null);
       engineRef.current?.playCountdownBeep(true);
       setMatchBanner("GO!");
       if (bannerTimerRef.current !== null) {
@@ -389,24 +399,8 @@ export function ArenaViewport({
         setMatchBanner(null);
         bannerTimerRef.current = null;
       }, 1800);
-    } else if (prev === "IN_PROGRESS" && matchState === "FINISHED") {
-      if (matchResult !== null) {
-        if (bannerTimerRef.current !== null) {
-          window.clearTimeout(bannerTimerRef.current);
-          bannerTimerRef.current = null;
-        }
-        setMatchBanner(null);
-      } else {
-        setMatchBanner("TIME UP");
-        if (bannerTimerRef.current !== null) {
-          window.clearTimeout(bannerTimerRef.current);
-        }
-        bannerTimerRef.current = window.setTimeout(() => {
-          setMatchBanner(null);
-          bannerTimerRef.current = null;
-        }, 2400);
-      }
-    } else if (prev === "FINISHED" && matchState === "WAITING") {
+    } else if (prev === "FINISHED" && matchState !== "FINISHED") {
+      // A rematch skips the lobby and goes straight to the countdown.
       if (bannerTimerRef.current !== null) {
         window.clearTimeout(bannerTimerRef.current);
         bannerTimerRef.current = null;
@@ -420,24 +414,18 @@ export function ArenaViewport({
       setMpRespawnRemaining(0);
       setIsScoreboardOpen(false);
       uiEventTrackerRef.current.reset();
-    } else if (matchState === "FINISHED" && matchResult !== null) {
-      if (bannerTimerRef.current !== null) {
-        window.clearTimeout(bannerTimerRef.current);
-        bannerTimerRef.current = null;
-      }
-      setMatchBanner(null);
     }
-  }, [isMultiplayerConnected, matchState, matchResult]);
+  }, [isMultiplayerConnected, matchState]);
 
   useEffect(() => {
-    if (!showMatchResults) {
+    if (!isShowingResults) {
       return;
     }
     setIsScoreboardOpen(false);
     if (document.pointerLockElement) {
       document.exitPointerLock();
     }
-  }, [showMatchResults]);
+  }, [isShowingResults]);
 
   useEffect(() => {
     if (!isMultiplayerConnected || matchState !== "COUNTDOWN" || countdownEndsAtMs <= 0) {
@@ -584,15 +572,19 @@ export function ArenaViewport({
       }
       if (event.eliminatedSessionId === localSessionIdRef.current) {
         announcerRef.current.registerDeath();
-        setKilledBy(
-          `${nameOf(event.attackerSessionId)} · ${formatWeaponName(event.weaponId)}`
+        const attacker = playersRef.current.find(
+          (p) => p.sessionId === event.attackerSessionId
         );
-      }
-      if (
-        localSessionIdRef.current &&
-        event.eliminatedSessionId === localSessionIdRef.current
-      ) {
-        setMpRespawnRemaining(event.respawnDelaySeconds ?? 3);
+        setKiller({
+          name: nameOf(event.attackerSessionId),
+          weaponId: event.weaponId,
+          isHeadshot: event.isHeadshot ?? false,
+          health: attacker?.isAlive ? Math.ceil(attacker.health) : null,
+        });
+        const delay =
+          event.respawnDelaySeconds ?? GAME_CONFIG.respawnDelaySeconds;
+        setRespawnDelay(delay);
+        setMpRespawnRemaining(delay);
       }
     });
   }, [registerEliminationEventHandler]);
@@ -620,11 +612,11 @@ export function ArenaViewport({
       return;
     }
 
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== "Tab") {
+    const handleDown = (event: KeyboardEvent | MouseEvent) => {
+      if (codeOf(event) !== scoreboardKey) {
         return;
       }
-      if (showMatchResults) {
+      if (isShowingResults) {
         return;
       }
       if (
@@ -638,8 +630,8 @@ export function ArenaViewport({
       setIsScoreboardOpen(true);
     };
 
-    const handleKeyUp = (event: KeyboardEvent) => {
-      if (event.code !== "Tab") {
+    const handleUp = (event: KeyboardEvent | MouseEvent) => {
+      if (codeOf(event) !== scoreboardKey) {
         return;
       }
       if (
@@ -658,15 +650,19 @@ export function ArenaViewport({
       setIsScoreboardOpen(false);
     };
 
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("keydown", handleDown);
+    window.addEventListener("keyup", handleUp);
+    window.addEventListener("mousedown", handleDown);
+    window.addEventListener("mouseup", handleUp);
     window.addEventListener("blur", handleBlur);
     return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("keydown", handleDown);
+      window.removeEventListener("keyup", handleUp);
+      window.removeEventListener("mousedown", handleDown);
+      window.removeEventListener("mouseup", handleUp);
       window.removeEventListener("blur", handleBlur);
     };
-  }, [isMultiplayerConnected, showMatchResults]);
+  }, [isMultiplayerConnected, isShowingResults, scoreboardKey]);
 
   useEffect(() => {
     if (!registerRespawnEventHandler) {
@@ -710,10 +706,6 @@ export function ArenaViewport({
   const nameOf = (sessionId: string): string =>
     players.find((p) => p.sessionId === sessionId)?.name ||
     formatPlayerName(sessionId);
-  const bestRivalScore = remotePlayers.reduce(
-    (best, p) => Math.max(best, p.score),
-    0
-  );
   const isInMatch = isMultiplayerConnected && matchState === "IN_PROGRESS";
   const health = isMultiplayerConnected
     ? (localPlayer?.health ?? 0)
@@ -721,6 +713,13 @@ export function ArenaViewport({
   const maxHealth = isMultiplayerConnected
     ? (localPlayer?.maxHealth ?? GAME_CONFIG.startingHealth)
     : (lifecycle?.maxHealth ?? GAME_CONFIG.startingHealth);
+  const finalTitle =
+    isMultiplayerConnected &&
+    matchState === "FINISHED" &&
+    matchResult &&
+    !isShowingResults
+      ? resolveMatchResultHeader(matchResult, localSessionId).title
+      : null;
   const healthPct = Math.max(0, Math.min(100, (health / maxHealth) * 100));
   const isLocalAlive = isMultiplayerConnected
     ? (localPlayer?.isAlive ?? false)
@@ -732,20 +731,18 @@ export function ArenaViewport({
         ref={canvasRef}
         className="arena-canvas"
         onClick={() => {
-          if (cameraMode === "fps" && !showMatchResults) {
+          if (cameraMode === "fps" && !isShowingResults) {
             engineRef.current?.requestPointerLock();
           }
         }}
       />
 
       {isInMatch && (
-        <div className="score-hud" aria-label="Score">
-          <span className="score-hud-you">{localPlayer?.score ?? 0}</span>
-          <span className="score-hud-goal">
-            first to {GAME_CONFIG.matchScoreLimit}
-          </span>
-          <span className="score-hud-rival">{bestRivalScore}</span>
-        </div>
+        <ScoreHud
+          score={localPlayer?.score ?? 0}
+          rivals={remotePlayers}
+          matchEndsAtMs={matchEndsAtMs}
+        />
       )}
 
       {isLocalAlive && healthPct <= 40 && (
@@ -785,7 +782,7 @@ export function ArenaViewport({
         </div>
       )}
 
-      {!showMatchResults && cameraMode === "fps" && isPointerLocked && isSniperScope && (
+      {!isShowingResults && cameraMode === "fps" && isPointerLocked && isSniperScope && (
         <div className="sniper-scope-overlay" aria-hidden="true">
           <div className="sniper-scope-ring" />
           <div className="sniper-scope-h" />
@@ -793,132 +790,43 @@ export function ArenaViewport({
         </div>
       )}
 
-      {isMultiplayerConnected && (
-        <MatchTimerHud
-          isActive={matchState === "IN_PROGRESS"}
-          matchEndsAtMs={matchEndsAtMs}
+      {isMultiplayerConnected && matchState === "COUNTDOWN" && countdownDisplay !== null && (
+        <div className="match-countdown-overlay" role="status" aria-live="assertive">
+          <div className="match-countdown-label">
+            First to {GAME_CONFIG.matchScoreLimit} kills
+          </div>
+          <div key={countdownDisplay} className="match-countdown-number">
+            {countdownDisplay}
+          </div>
+        </div>
+      )}
+
+      {isMultiplayerConnected && (matchBanner || finalTitle) && (
+        <p
+          className={
+            matchBanner === "Countdown cancelled"
+              ? "match-banner match-banner-small"
+              : finalTitle === "DEFEAT"
+                ? "match-banner match-banner-defeat"
+                : "match-banner"
+          }
+          role="status"
+        >
+          {finalTitle ?? matchBanner}
+        </p>
+      )}
+
+      {isMultiplayerConnected && !isShowingResults && killFeed.length > 0 && (
+        <KillFeed
+          entries={killFeed}
+          localSessionId={localSessionId}
+          nameOf={nameOf}
         />
       )}
 
-      {isMultiplayerConnected && matchState === "COUNTDOWN" && countdownDisplay !== null && (
-        <div className="match-countdown-overlay" role="status" aria-live="assertive">
-          <div className="match-countdown-label">Match Starting</div>
-          <div className="match-countdown-number">{countdownDisplay}</div>
-        </div>
+      {!isShowingResults && isMultiplayerConnected && isScoreboardOpen && (
+        <Scoreboard players={players} localSessionId={localSessionId} />
       )}
-
-      {!showMatchResults && isMultiplayerConnected && matchBanner && (
-        <div
-          className={
-            matchBanner === "GO!"
-              ? "match-banner match-banner-go"
-              : matchBanner === "TIME UP" ||
-                  matchBanner === "SCORE LIMIT REACHED"
-                ? "match-banner match-banner-timeup"
-                : "match-banner match-banner-cancelled"
-          }
-          role="status"
-          aria-live="polite"
-        >
-          {matchBanner}
-        </div>
-      )}
-
-      {isMultiplayerConnected && killFeed.length > 0 && (
-        <aside className="kill-feed" aria-label="Kill Feed" aria-live="polite">
-          {killFeed.map((entry) => {
-            const isLocalKill =
-              localSessionId !== null &&
-              entry.attackerSessionId === localSessionId;
-            const isLocalDeath =
-              localSessionId !== null &&
-              entry.eliminatedSessionId === localSessionId;
-            const itemClass = isLocalKill
-              ? "kill-feed-item kill-feed-item-local-kill"
-              : isLocalDeath
-                ? "kill-feed-item kill-feed-item-local-death"
-                : "kill-feed-item";
-            return (
-              <div key={entry.id} className={itemClass}>
-                <span className="kill-feed-player">
-                  {nameOf(entry.attackerSessionId)}
-                </span>
-                <span className="kill-feed-weapon">{entry.weaponName}
-                  {entry.isHeadshot && " · Headshot"}
-                </span>
-                <span className="kill-feed-player">
-                  {nameOf(entry.eliminatedSessionId)}
-                </span>
-              </div>
-            );
-          })}
-        </aside>
-      )}
-
-      {!showMatchResults && isMultiplayerConnected && isScoreboardOpen && (() => {
-        const roster =
-          players.length > 0
-            ? players
-            : localPlayer
-              ? [localPlayer, ...remotePlayers]
-              : remotePlayers;
-        const sorted = sortScoreboardPlayers(roster);
-        return (
-          <div className="scoreboard-overlay" role="dialog" aria-label="Scoreboard">
-            <div className="scoreboard-panel">
-              <div className="scoreboard-header">
-                <span className="scoreboard-title">Neon Outpost · FFA</span>
-                <span className="scoreboard-subtitle">Hold Tab</span>
-              </div>
-              <table className="scoreboard-table">
-                <thead>
-                  <tr>
-                    <th>Player</th>
-                    <th className="num">Kills</th>
-                    <th className="num">Deaths</th>
-                    <th className="num">Score</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sorted.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="scoreboard-empty">
-                        No players connected
-                      </td>
-                    </tr>
-                  ) : (
-                    sorted.map((player) => {
-                      const isLocal =
-                        localSessionId !== null &&
-                        player.sessionId === localSessionId;
-                      return (
-                        <tr
-                          key={player.sessionId}
-                          className={
-                            isLocal ? "scoreboard-row-local" : undefined
-                          }
-                        >
-                          <td className="scoreboard-player-cell">
-                            {player.name || formatPlayerName(player.sessionId)}
-                            {isLocal && (
-                              <span className="scoreboard-you-badge">YOU</span>
-                            )}
-                          </td>
-                          <td className="num">{player.kills}</td>
-                          <td className="num">{player.deaths}</td>
-                          <td className="num scoreboard-score">
-                            {player.score}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        );
-      })()}
 
       {cameraMode === "fps" && damageFlashActive && (
         <div
@@ -942,33 +850,28 @@ export function ArenaViewport({
         </div>
       )}
 
-      {!showMatchResults &&
+      {!isShowingResults &&
         cameraMode === "fps" &&
-        isMultiplayerConnected &&
+        isInMatch &&
+        !isScoreboardOpen &&
         localPlayer &&
         !localPlayer.isAlive && (
-          <div className="death-overlay" role="status" aria-live="polite">
-            <h2>ELIMINATED</h2>
-            {killedBy && <p className="death-killer">by {killedBy}</p>}
-            {mpRespawnRemaining > 0 && (
-              <p>
-                Respawning in {Math.ceil(mpRespawnRemaining * 10) / 10}s...
-              </p>
-            )}
-          </div>
+          <DeathScreen
+            killer={killer}
+            respawnSeconds={mpRespawnRemaining}
+            respawnDelay={respawnDelay}
+          />
         )}
 
       {cameraMode === "fps" &&
         !isMultiplayerConnected &&
         lifecycle &&
         lifecycle.state !== "ALIVE" && (
-          <div className="death-overlay" role="status" aria-live="polite">
-            <h2>ELIMINATED</h2>
-            <p>
-              Respawning in{" "}
-              {Math.ceil(lifecycle.respawnRemainingSeconds * 10) / 10}s...
-            </p>
-          </div>
+          <DeathScreen
+            killer={null}
+            respawnSeconds={lifecycle.respawnRemainingSeconds}
+            respawnDelay={GAME_CONFIG.respawnDelaySeconds}
+          />
         )}
 
       {cameraMode === "fps" &&
@@ -993,41 +896,25 @@ export function ArenaViewport({
         </div>
       )}
 
-      {!showMatchResults &&
+      {!isShowingResults &&
         cameraMode === "fps" &&
         isPointerLocked &&
         (isMultiplayerConnected ? localPlayer?.isAlive : lifecycle?.state === "ALIVE") && (
-          <div
-            className={
+          <Crosshair
+            look={settings.crosshair}
+            state={
               killMarkerActive
-                ? "crosshair crosshair-kill"
+                ? "kill"
                 : hitMarkerActive
-                  ? "crosshair crosshair-hit"
+                  ? "hit"
                   : isAiming
                     ? weaponState?.equipped?.id === "rail_sniper"
-                      ? "crosshair crosshair-hidden"
-                      : "crosshair crosshair-ads"
-                    : "crosshair"
+                      ? "hidden"
+                      : "ads"
+                    : null
             }
-            aria-hidden="true"
-          >
-            <i /><i /><i /><i />
-          </div>
+          />
         )}
-
-      {showMatchResults && matchResult && (
-        <MatchResultsScreen
-          matchResult={matchResult}
-          localSessionId={localSessionId}
-          rematchVoteCount={rematchVoteCount}
-          rematchRequiredVotes={rematchRequiredVotes}
-          canRematch={canRematch}
-          localHasVotedRematch={localPlayer?.rematchVote ?? false}
-          onRematchVote={onRematchVote}
-          lobbyReturnAtMs={lobbyReturnAtMs}
-          onLeave={onLeave}
-        />
-      )}
 
       {showDebug && <div className="viewport-hud">
         <div className="env-status">
@@ -1167,65 +1054,13 @@ export function ArenaViewport({
         )}
       </div>}
 
-      {isHudVisible && !showMatchResults && cameraMode === "fps" && (
-        <div className="combat-hud">
-          <div className="hud-health" aria-label="Player Health">
-            <strong className={healthPct <= 30 ? "hud-danger" : undefined}>
-              {Math.ceil(health)}
-            </strong>
-            <div className="hud-health-bar">
-              <div
-                className={
-                  healthPct <= 30 ? "hud-health-fill hud-danger" : "hud-health-fill"
-                }
-                style={{ width: `${healthPct}%` }}
-              />
-            </div>
-          </div>
-
-          {weaponState?.equipped && (
-            <div className="hud-weapon" aria-label="Equipped Weapon">
-              <div className="hud-ammo">
-                <strong
-                  className={
-                    weaponState.equipped.ammoInMagazine <=
-                    weaponState.equipped.definition.magazineSize * 0.25
-                      ? "hud-danger"
-                      : undefined
-                  }
-                >
-                  {weaponState.equipped.ammoInMagazine}
-                </strong>
-                <span>/ {weaponState.equipped.reserveAmmo}</span>
-              </div>
-              <div className="hud-weapon-name">{weaponState.equipped.name}</div>
-              <ol className="hud-slots">
-                {weaponState.weapons.map((weapon) => (
-                  <li
-                    key={weapon.id}
-                    className={
-                      weapon.id === weaponState.equipped?.id
-                        ? "hud-slot-active"
-                        : undefined
-                    }
-                  >
-                    {weapon.slot}
-                  </li>
-                ))}
-              </ol>
-            </div>
-          )}
-
-          {weaponState?.equipped?.isReloading && (
-            <div className="hud-reload" aria-label="Reloading">
-              <div
-                style={{
-                  width: `${weaponState.equipped.reloadProgress * 100}%`,
-                }}
-              />
-            </div>
-          )}
-        </div>
+      {isHudVisible && isLocalAlive && !isShowingResults && cameraMode === "fps" && (
+        <CombatHud
+          health={health}
+          healthPercent={healthPct}
+          weapons={weaponState}
+          bindings={settings.bindings}
+        />
       )}
     </div>
   );

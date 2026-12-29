@@ -1,4 +1,4 @@
-import { Room, type Client } from "colyseus";
+import { Room, matchMaker, type Client } from "colyseus";
 import {
   ARENA_SPAWN_POINTS,
   COMBAT_CONFIG,
@@ -9,6 +9,7 @@ import {
   type ArenaSpawnConfig,
 } from "@combat-zone/game-config";
 import {
+  CHARACTER_COUNT,
   MOVEMENT_INPUT_MESSAGE,
   OWNER_WEAPON_STATE_MESSAGE,
   PLAYER_DAMAGED_MESSAGE,
@@ -22,6 +23,7 @@ import {
   WEAPON_SHOT_EVENT_MESSAGE,
   WEAPON_STATE_SYNC_MESSAGE,
   WEAPON_SWITCH_MESSAGE,
+  createRoomCode,
   sanitizePlayerName,
   type MatchState,
   type PlayerRespawnedEvent,
@@ -72,7 +74,14 @@ export class GameRoom extends Room {
   private readonly rematchManager = new RematchManager();
   private isDisposed = false;
 
-  override async onCreate(): Promise<void> {
+  override async onCreate(options?: { isPrivate?: unknown }): Promise<void> {
+    do {
+      this.roomId = createRoomCode();
+    } while (matchMaker.getLocalRoomById(this.roomId));
+    if (options?.isPrivate === true) {
+      // Friends join by code or link; quick play must not fill the room.
+      await this.setPrivate(true);
+    }
     this.maxClients = GAME_CONFIG.maxPlayersPerRoom;
     this.state.minPlayers = GAME_CONFIG.minPlayersToStart;
     this.state.maxPlayers = GAME_CONFIG.maxPlayersPerRoom;
@@ -138,7 +147,7 @@ export class GameRoom extends Room {
         return;
       }
       if (result.status.approved) {
-        this.resetMatchToLobby();
+        this.startRematch();
         return;
       }
       this.syncMatchSchema();
@@ -382,7 +391,10 @@ export class GameRoom extends Room {
     );
   }
 
-  override onJoin(client: Client, options?: { name?: unknown }): void {
+  override onJoin(
+    client: Client,
+    options?: { name?: unknown; characterId?: unknown }
+  ): void {
     const spawn = this.pickJoinSpawn(client.sessionId);
 
     const playerBody = this.playerPhysics?.createPlayer(client.sessionId, spawn);
@@ -404,7 +416,7 @@ export class GameRoom extends Room {
     const player = new PlayerState();
     player.sessionId = client.sessionId;
     player.name = this.pickPlayerName(options?.name);
-    player.characterId = this.pickCharacterId();
+    player.characterId = this.pickCharacterId(options?.characterId);
     player.joinedAt = Date.now();
     player.positionX = initialFeet ? initialFeet.x : spawn.x;
     player.positionY = initialFeet ? initialFeet.y : spawn.y;
@@ -491,7 +503,7 @@ export class GameRoom extends Room {
         this.state.players
       );
       if (rematchStatus.approved) {
-        this.resetMatchToLobby();
+        this.startRematch();
       } else {
         this.syncMatchSchema();
       }
@@ -587,6 +599,17 @@ export class GameRoom extends Room {
       pitch: spawn.pitch,
     };
     this.broadcast(PLAYER_RESPAWNED_MESSAGE, respawnEvent);
+  }
+
+  /** Everyone voted for it, so nobody has to ready up again. */
+  private startRematch(): void {
+    if (!this.resetMatchToLobby()) {
+      return;
+    }
+    for (const player of this.state.players.values()) {
+      player.isReady = true;
+    }
+    this.updateLobbyEligibility();
   }
 
   protected resetMatchToLobby(): boolean {
@@ -738,10 +761,20 @@ export class GameRoom extends Room {
     return name;
   }
 
-  private pickCharacterId(): number {
+  /** The requested character, unless someone here already wears it. */
+  private pickCharacterId(requested: unknown): number {
     const taken = new Set<number>();
     for (const player of this.state.players.values()) {
       taken.add(player.characterId);
+    }
+    if (
+      typeof requested === "number" &&
+      Number.isInteger(requested) &&
+      requested >= 0 &&
+      requested < CHARACTER_COUNT &&
+      !taken.has(requested)
+    ) {
+      return requested;
     }
     let id = 0;
     while (taken.has(id)) {

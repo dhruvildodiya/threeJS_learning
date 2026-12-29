@@ -1,0 +1,239 @@
+import { useState, type ReactNode } from "react";
+import {
+  CROSSHAIR_COLORS,
+  CROSSHAIR_SHAPES,
+  SETTING_RANGES,
+  type CrosshairSettings,
+  type GameSettings,
+} from "../../settings";
+import { Crosshair } from "../hud/Crosshair";
+import { toggleFullscreen, useIsFullscreen } from "./fullscreen";
+import { KeySettings } from "./KeySettings";
+
+export interface SettingsProps {
+  readonly settings: GameSettings;
+  readonly onChange: (settings: GameSettings) => void;
+}
+
+const TABS = { game: "Game", crosshair: "Crosshair", keys: "Keys" } as const;
+type Tab = keyof typeof TABS;
+
+const SHAPE_LABELS: Readonly<Record<CrosshairSettings["shape"], string>> = {
+  cross: "Cross",
+  gap: "No dot",
+  dot: "Dot",
+};
+
+export function SettingsPanel({ settings, onChange }: SettingsProps) {
+  const [tab, setTab] = useState<Tab>("game");
+  const change = (changes: Partial<GameSettings>) =>
+    onChange({ ...settings, ...changes });
+
+  return (
+    <div className="settings">
+      <div className="settings-tabs" role="group" aria-label="Settings pages">
+        {(Object.keys(TABS) as Tab[]).map((id) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={tab === id}
+            onClick={() => setTab(id)}
+          >
+            {TABS[id]}
+          </button>
+        ))}
+      </div>
+      {tab === "game" && <GameTab settings={settings} change={change} />}
+      {tab === "crosshair" && (
+        <CrosshairTab
+          look={settings.crosshair}
+          change={(crosshair) =>
+            change({ crosshair: { ...settings.crosshair, ...crosshair } })
+          }
+        />
+      )}
+      {tab === "keys" && (
+        <KeySettings
+          bindings={settings.bindings}
+          onChange={(bindings) => change({ bindings })}
+        />
+      )}
+    </div>
+  );
+}
+
+function GameTab({
+  settings,
+  change,
+}: {
+  readonly settings: GameSettings;
+  readonly change: (changes: Partial<GameSettings>) => void;
+}) {
+  const isFullscreen = useIsFullscreen();
+  return (
+    <>
+      <Slider
+        label="Mouse sensitivity"
+        range={SETTING_RANGES.sensitivity}
+        value={settings.sensitivity}
+        shown={(settings.sensitivity * 1000).toFixed(1)}
+        onChange={(sensitivity) => change({ sensitivity })}
+      />
+      <Slider
+        label="When aiming"
+        range={SETTING_RANGES.aimSensitivity}
+        value={settings.aimSensitivity}
+        shown={`${Math.round(settings.aimSensitivity * 100)}%`}
+        onChange={(aimSensitivity) => change({ aimSensitivity })}
+      />
+      <Slider
+        label="Field of view"
+        range={SETTING_RANGES.fieldOfView}
+        value={settings.fieldOfView}
+        shown={`${settings.fieldOfView}°`}
+        onChange={(fieldOfView) => change({ fieldOfView })}
+      />
+      <Slider
+        label="Volume"
+        range={SETTING_RANGES.volume}
+        value={settings.volume}
+        shown={`${Math.round(settings.volume * 100)}%`}
+        onChange={(volume) => change({ volume })}
+      />
+      <Choice label="Graphics">
+        {(["low", "high"] as const).map((quality) => (
+          <button
+            key={quality}
+            type="button"
+            className="secondary"
+            aria-pressed={settings.graphics === quality}
+            onClick={() => change({ graphics: quality })}
+          >
+            {quality === "low" ? "Low" : "High"}
+          </button>
+        ))}
+      </Choice>
+      {document.fullscreenEnabled && (
+        <Choice label="Fullscreen">
+          {[false, true].map((isOn) => (
+            <button
+              key={String(isOn)}
+              type="button"
+              className="secondary"
+              aria-pressed={isFullscreen === isOn}
+              onClick={() => isFullscreen !== isOn && toggleFullscreen()}
+            >
+              {isOn ? "On" : "Off"}
+            </button>
+          ))}
+        </Choice>
+      )}
+    </>
+  );
+}
+
+function CrosshairTab({
+  look,
+  change,
+}: {
+  readonly look: CrosshairSettings;
+  readonly change: (changes: Partial<CrosshairSettings>) => void;
+}) {
+  return (
+    <>
+      {/* On the arena's darkest, warmest and palest surfaces. */}
+      <div className="crosshair-preview">
+        <div>
+          <Crosshair look={look} />
+        </div>
+        <div>
+          <Crosshair look={look} />
+        </div>
+        <div>
+          <Crosshair look={look} />
+        </div>
+      </div>
+      <Choice label="Shape">
+        {CROSSHAIR_SHAPES.map((shape) => (
+          <button
+            key={shape}
+            type="button"
+            className="secondary"
+            aria-pressed={look.shape === shape}
+            onClick={() => change({ shape })}
+          >
+            {SHAPE_LABELS[shape]}
+          </button>
+        ))}
+      </Choice>
+      <Choice label="Color">
+        {(
+          Object.keys(CROSSHAIR_COLORS) as (keyof typeof CROSSHAIR_COLORS)[]
+        ).map((color) => (
+          <button
+            key={color}
+            type="button"
+            className="swatch"
+            aria-label={color}
+            aria-pressed={look.color === color}
+            style={{ background: CROSSHAIR_COLORS[color] }}
+            onClick={() => change({ color })}
+          />
+        ))}
+      </Choice>
+      <Slider
+        label="Size"
+        range={SETTING_RANGES.crosshairSize}
+        value={look.size}
+        shown={String(look.size)}
+        onChange={(size) => change({ size })}
+      />
+      <p className="menu-hint">
+        The lines open up when your shots get less accurate.
+      </p>
+    </>
+  );
+}
+
+function Slider({
+  label,
+  range,
+  value,
+  shown,
+  onChange,
+}: {
+  readonly label: string;
+  readonly range: { readonly min: number; readonly max: number; readonly step: number };
+  readonly value: number;
+  readonly shown: string;
+  readonly onChange: (value: number) => void;
+}) {
+  return (
+    <label className="setting">
+      <span>{label}</span>
+      <input
+        type="range"
+        {...range}
+        value={value}
+        aria-valuetext={shown}
+        onChange={(event) => onChange(Number(event.target.value))}
+      />
+      <output>{shown}</output>
+    </label>
+  );
+}
+
+function Choice({
+  label,
+  children,
+}: {
+  readonly label: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className="setting" role="group" aria-label={label}>
+      <span>{label}</span>
+      <div className="setting-choice">{children}</div>
+    </div>
+  );
+}
