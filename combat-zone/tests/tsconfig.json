@@ -1,0 +1,16 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    // Match apps/server, whose schema classes the tests pull in.
+    "experimentalDecorators": true,
+    "useDefineForClassFields": false,
+    // The tests import apps/server/dist, which is built without .d.ts files.
+    "noImplicitAny": false
+  },
+  "include": ["**/*.mts", "../apps/client/src/vite-env.d.ts"]
+}

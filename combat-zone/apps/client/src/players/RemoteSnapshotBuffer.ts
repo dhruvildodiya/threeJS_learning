@@ -146,7 +146,7 @@ function toInterpolatedState(
 
 export class RemoteSnapshotBuffer {
   private readonly maxSize: number;
-  private readonly interpolationDelayMs: number;
+  private interpolationDelayMs: number;
   private readonly teleportDistance: number;
   private snapshots: BufferedRemoteSnapshot[] = [];
   private latestReceivedAtMs: number | null = null;
@@ -162,6 +162,10 @@ export class RemoteSnapshotBuffer {
     this.interpolationDelayMs = Math.max(0, interpolationDelayMs);
     this.maxSize = Math.max(2, maxSize);
     this.teleportDistance = Math.max(0.1, teleportDistance);
+  }
+
+  setDelay(delayMs: number): void {
+    this.interpolationDelayMs = delayMs;
   }
 
   push(

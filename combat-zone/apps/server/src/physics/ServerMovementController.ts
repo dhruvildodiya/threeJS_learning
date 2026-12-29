@@ -11,8 +11,12 @@ import type {
   ServerPlayerPhysics,
 } from "./ServerPlayerPhysics.js";
 
-const MAX_SIMULATION_DELTA = 0.1;
-const MAX_STEPS_PER_TICK = 4;
+/**
+ * A busy or small server can pause for a moment. Everything up to this long is
+ * caught up afterwards; skipping it would leave every player lagging behind.
+ */
+const MAX_SIMULATION_DELTA = 0.25;
+const MAX_STEPS_PER_TICK = 15;
 const MAX_FALL_SPEED = -30.0;
 const GROUND_STICK_VELOCITY = -0.5;
 /**

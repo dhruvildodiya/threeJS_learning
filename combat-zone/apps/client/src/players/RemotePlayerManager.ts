@@ -3,6 +3,7 @@ import * as THREE from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { AssetLoader } from "../engine/AssetLoader";
 import { disposeObject3D } from "../engine/disposal";
+import { InterpolationDelay } from "./InterpolationDelay";
 import { RemotePlayer } from "./RemotePlayer";
 import { DEFAULT_INTERPOLATION_DELAY_MS } from "./RemoteSnapshotBuffer";
 import { ViewTickClock } from "./ViewTickClock";
@@ -39,7 +40,7 @@ const PLAYER_ACCENT_COLORS = [
 export class RemotePlayerManager {
   private readonly scene: THREE.Scene;
   private readonly assetLoader: AssetLoader;
-  private readonly interpolationDelayMs: number;
+  private readonly interpolationDelay: InterpolationDelay;
   private readonly players = new Map<string, RemotePlayer>();
   private readonly playerColors = new Map<string, number>();
 
@@ -61,7 +62,7 @@ export class RemotePlayerManager {
   ) {
     this.scene = scene;
     this.assetLoader = assetLoader;
-    this.interpolationDelayMs = interpolationDelayMs;
+    this.interpolationDelay = new InterpolationDelay(interpolationDelayMs);
     this.viewClock = new ViewTickClock(interpolationDelayMs);
   }
 
@@ -123,7 +124,7 @@ export class RemotePlayerManager {
       PLAYER_ACCENT_COLORS[characterId % PLAYER_ACCENT_COLORS.length],
       this.characters[characterId % CHARACTER_MODEL_URLS.length] ?? null,
       this.weaponModels,
-      this.interpolationDelayMs
+      this.interpolationDelay.currentMs
     );
   }
 
@@ -160,6 +161,7 @@ export class RemotePlayerManager {
     const nowMs = performance.now();
     if (serverTick !== null) {
       this.viewClock.push(serverTick, nowMs);
+      this.interpolationDelay.push(serverTick, nowMs);
     }
     const activeIds = new Set<string>();
     for (const snapshot of remotePlayers) {
@@ -178,7 +180,7 @@ export class RemotePlayerManager {
           this.characters[snapshot.characterId % CHARACTER_MODEL_URLS.length] ??
             null,
           this.weaponModels,
-          this.interpolationDelayMs
+          this.interpolationDelay.currentMs
         );
         this.players.set(snapshot.sessionId, player);
       }
@@ -199,7 +201,11 @@ export class RemotePlayerManager {
       return;
     }
     const nowMs = performance.now();
+    this.interpolationDelay.update(deltaSeconds);
+    const delayMs = this.interpolationDelay.currentMs;
+    this.viewClock.setDelay(delayMs);
     for (const player of this.players.values()) {
+      player.setInterpolationDelay(delayMs);
       player.update(deltaSeconds, nowMs, this.onFootstep);
     }
   }
@@ -231,7 +237,7 @@ export class RemotePlayerManager {
     return {
       remoteCount: this.players.size,
       maxBufferSize,
-      interpolationDelayMs: this.interpolationDelayMs,
+      interpolationDelayMs: this.interpolationDelay.currentMs,
       totalUnderflows,
       maxSnapshotAgeMs,
       totalSnaps,

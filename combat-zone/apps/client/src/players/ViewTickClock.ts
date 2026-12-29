@@ -2,10 +2,14 @@ const MAX_ENTRIES = 32;
 
 /** Maps "what is on screen now" to the server tick it came from, for lag compensation. */
 export class ViewTickClock {
-  private readonly delayMs: number;
+  private delayMs: number;
   private entries: { atMs: number; tick: number }[] = [];
 
   constructor(delayMs: number) {
+    this.delayMs = delayMs;
+  }
+
+  setDelay(delayMs: number): void {
     this.delayMs = delayMs;
   }
 

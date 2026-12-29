@@ -120,6 +120,10 @@ export class RemotePlayer {
     this.scene.add(this.rootGroup);
   }
 
+  setInterpolationDelay(delayMs: number): void {
+    this.snapshotBuffer.setDelay(delayMs);
+  }
+
   applySnapshot(
     snapshot: PlayerStateSnapshot,
     nowMs: number = performance.now()
