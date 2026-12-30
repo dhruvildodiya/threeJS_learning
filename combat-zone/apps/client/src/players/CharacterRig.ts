@@ -39,7 +39,32 @@ const CROUCH_LEAN = 0.5;
 /** Chest turned a little to the right, left shoulder ahead. */
 const STANCE_YAW = -0.42;
 /** Ankle to the palm of a closed hand. */
-const PALM = 0.075;
+const PALM = 0.115;
+/** From the middle of a hand to what it holds: a handle, or a surface. */
+const HANDLE_DEPTH = 0.035;
+const SURFACE_DEPTH = 0.026;
+/** How far each finger joint closes, from the knuckle out. */
+const FIST = [1.15, 1.2, 0.8] as const;
+const TRIGGER = [0.35, 0.75, 0.5] as const;
+const CUPPED = [0.75, 0.85, 0.5] as const;
+
+/** A hand on the gun, relative to it. Fingers close towards the palm's side. */
+function handOnGun(
+  fingers: readonly [number, number, number],
+  palm: readonly [number, number, number]
+): THREE.Quaternion {
+  const y = new THREE.Vector3(...fingers).normalize();
+  const z = new THREE.Vector3(...palm).negate();
+  z.addScaledVector(y, -z.dot(y)).normalize();
+  return new THREE.Quaternion().setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(y, z), y, z)
+  );
+}
+
+// Model space: +x is the character's left, +y up, +z ahead.
+const HAND_RIGHT = handOnGun([0.12, 0, 1], [1, -0.15, 0]);
+const HAND_UNDER = handOnGun([-0.6, 0.1, 0.8], [-0.2, 1, 0]);
+const HAND_SIDE = handOnGun([-0.25, 0, 1], [-1, 0, 0]);
 /** Shorter hops, such as over a stair edge, keep the running legs. */
 const AIRBORNE_DELAY = 0.07;
 
@@ -105,8 +130,6 @@ export class CharacterRig {
   }[];
 
   /** Hand and head rotations while pointing a gun straight ahead. */
-  private readonly restWristR = new THREE.Quaternion();
-  private readonly restWristL = new THREE.Quaternion();
   private readonly restHead = new THREE.Quaternion();
 
   private grip: CharacterGrip | null = null;
@@ -213,19 +236,35 @@ export class CharacterRig {
     this.legL = this.measure(bone("UpperLegL"), bone("LowerLegL"), this.footL);
     this.legR = this.measure(bone("UpperLegR"), bone("LowerLegR"), this.footR);
 
-    this.readRotation(this.wristR, this.restWristR);
     this.readRotation(this.head, this.restHead);
-    // The left hand mirrors the right one, rolled to hold the gun from below.
-    this.mirror(this.restWristR, this.restWristL);
-    this.restWristL.premultiply(this.q1.setFromAxisAngle(Z, -1.15));
 
+    const bend = new THREE.Euler();
     this.fingers = FINGERS.flatMap((finger) =>
       [1, 2, 3, 4].flatMap((joint) => {
         const left = model.getObjectByName(`${finger}${joint}L`);
         const right = model.getObjectByName(`${finger}${joint}R`);
-        return left && right
-          ? [{ bone: left, grip: this.mirror(right.quaternion, new THREE.Quaternion()) }]
-          : [];
+        if (!left || !right) {
+          return [];
+        }
+        // The right hand of the aiming clip, with the fingers closed.
+        const close = (joints: readonly number[] | null) => {
+          bend.setFromQuaternion(right.quaternion);
+          if (joints && joint > 1) {
+            bend.x = -joints[joint - 2];
+          }
+          return new THREE.Quaternion().setFromEuler(bend);
+        };
+        const isThumb = finger === "Thumb";
+        return [
+          {
+            bone: right,
+            grip: close(isThumb ? null : finger === "Index" ? TRIGGER : FIST),
+          },
+          {
+            bone: left,
+            grip: this.mirror(close(isThumb ? null : CUPPED), new THREE.Quaternion()),
+          },
+        ];
       })
     );
 
@@ -550,7 +589,15 @@ export class CharacterRig {
     this.gunMount.position.copy(this.gunPosition);
     this.gunMount.quaternion.copy(this.gunRotation);
 
-    this.reachArm(this.armR, this.wristR, this.gunPoint(grip.grip, this.v5), this.restWristR, -1, alive);
+    this.reachArm(
+      this.armR,
+      this.wristR,
+      this.gunPoint(grip.grip, this.v5),
+      HAND_RIGHT,
+      HANDLE_DEPTH,
+      -1,
+      alive
+    );
 
     // Left hand: gun, magazine, belt, magazine, gun.
     const hold = this.v5;
@@ -567,7 +614,16 @@ export class CharacterRig {
       hold.lerp(this.v3, toBelt * reloading);
       this.magazine.visible = t > 0.22 && t < 0.68 && Math.abs(t - 0.43) > 0.04;
     }
-    this.reachArm(this.armL, this.wristL, hold, this.restWristL, 1, alive);
+    const isSide = grip.support === "side";
+    this.reachArm(
+      this.armL,
+      this.wristL,
+      hold,
+      isSide ? HAND_SIDE : HAND_UNDER,
+      isSide ? HANDLE_DEPTH + 0.012 : SURFACE_DEPTH,
+      1,
+      alive
+    );
     if (this.magazine.visible) {
       this.magazine.position.copy(hold);
       this.magazine.position.addScaledVector(
@@ -597,12 +653,13 @@ export class CharacterRig {
     arm: Limb,
     wrist: THREE.Object3D,
     point: THREE.Vector3,
-    rest: THREE.Quaternion,
+    hand: THREE.Quaternion,
+    depth: number,
     side: number,
     weight: number
   ): void {
-    this.q4.copy(this.gunRotation).multiply(rest);
-    this.target.copy(Y).applyQuaternion(this.q4).multiplyScalar(-PALM).add(point);
+    this.q4.copy(this.gunRotation).multiply(hand);
+    this.target.set(0, -PALM, depth).applyQuaternion(this.q4).add(point);
     this.model.localToWorld(this.target);
     // Elbows hang down and slightly out.
     this.pole.set(side * 0.55, -1, -0.15).applyQuaternion(this.modelRotation);

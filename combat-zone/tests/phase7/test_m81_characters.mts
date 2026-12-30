@@ -26,7 +26,8 @@ const STANDING: CharacterStance = {
   reloadProgress: null,
 };
 const DT = 1 / 60;
-const PALM = 0.075;
+/** Wrist to the middle of the palm. */
+const PALM = 0.115;
 
 const capsule = (half: number) => 2 * (half + MOVEMENT_CONFIG.capsuleRadius);
 const STAND_HEIGHT = capsule(MOVEMENT_CONFIG.standHalfHeight);
@@ -64,6 +65,19 @@ for (const name of ["swat", "scifi", "spacesuit", "punk"]) {
     new THREE.Vector3(0, y * HELD_WEAPON_SCALE, x * HELD_WEAPON_SCALE)
       .applyQuaternion(rig.gunMount.quaternion)
       .add(rig.gunMount.position);
+  /** How close the right fingers get to the left wrist and forearm. */
+  const handGap = () => {
+    const arm = new THREE.Line3(at("LowerArmL"), at("WristL"));
+    const nearest = new THREE.Vector3();
+    return Math.min(
+      ...["Index", "Middle", "Ring", "Pinky"].flatMap((finger) =>
+        [2, 3, 4].map((joint) => {
+          const point = at(`${finger}${joint}R`);
+          return arm.closestPointToPoint(point, true, nearest).distanceTo(point);
+        })
+      )
+    );
+  };
   const run = (stance: Partial<CharacterStance>, seconds = 0.7, check?: () => void) => {
     for (let t = 0; t < seconds; t += DT) {
       rig.update({ ...STANDING, ...stance }, DT);
@@ -108,6 +122,7 @@ for (const name of ["swat", "scifi", "spacesuit", "punk"]) {
     { pitch: -1.2 }
   );
   let worstLeft = 0;
+  let closest = 9;
   for (const id of Object.keys(WEAPONS) as WeaponId[]) {
     const grip = CHARACTER_GRIPS[id];
     rig.setGrip(grip);
@@ -117,8 +132,14 @@ for (const name of ["swat", "scifi", "spacesuit", "punk"]) {
       run(move, 0.35, () => {
         assert.ok(Math.min(at("FootL").y, at("FootR").y) > -0.01, `Feet: ${label}`);
         const right = palm("WristR").distanceTo(onGun(grip.grip));
-        assert.ok(right < 0.03, `Right hand off by ${right.toFixed(3)}: ${label}`);
+        assert.ok(right < 0.045, `Right hand off by ${right.toFixed(3)}: ${label}`);
         worstLeft = Math.max(worstLeft, palm("WristL").distanceTo(onGun(grip.fore)));
+        // Two hands share a pistol; elsewhere they must not run into each other
+        if (id !== "arc_pistol") {
+          const gap = handGap();
+          closest = Math.min(closest, gap);
+          assert.ok(gap > 0.04, `Hands ${gap.toFixed(3)} m apart: ${label}`);
+        }
       });
       const aim = new THREE.Vector3(0, 0, 1).applyQuaternion(rig.gunMount.quaternion);
       const pitch = move.pitch ?? 0;
@@ -180,7 +201,7 @@ for (const name of ["swat", "scifi", "spacesuit", "punk"]) {
   }
   rig.dispose();
   console.log(
-    `${name}: crouch ${crouched.toFixed(2)} m (hitbox ${CROUCH_HEIGHT.toFixed(2)}), left hand within ${(worstLeft * 100).toFixed(1)} cm`
+    `${name}: crouch ${crouched.toFixed(2)} m (hitbox ${CROUCH_HEIGHT.toFixed(2)}), left palm within ${(worstLeft * 100).toFixed(1)} cm of the gun, hands ${(closest * 100).toFixed(1)} cm apart`
   );
 }
 console.log("ALL CHARACTER TESTS PASSED");
