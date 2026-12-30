@@ -325,6 +325,7 @@ const moved = parseSettings({
     places: {
       fire: { x: 0.8, y: 0.7, scale: 1.2 },
       jump: { x: 7, y: -1, scale: 90 },
+      map: { x: 0.9, y: 0.2, scale: 1.4 },
       aim: { x: "left", y: 0.5, scale: 1 },
       grenade: { x: 0.5, y: 0.5, scale: 1 },
     },
@@ -337,6 +338,7 @@ assert.deepEqual(moved, {
   places: {
     fire: { x: 0.8, y: 0.7, scale: 1.2 },
     jump: { x: 1, y: 0, scale: 1.6 },
+    map: { x: 0.9, y: 0.2, scale: 1.4 },
   },
 });
 for (const broken of [null, "x", { places: 3 }, { places: { fire: null } }]) {

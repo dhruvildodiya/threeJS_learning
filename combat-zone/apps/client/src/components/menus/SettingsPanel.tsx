@@ -76,6 +76,7 @@ export function SettingsPanel({ settings, onChange }: SettingsProps) {
       {tab === "buttons" && (
         <ButtonsTab
           layout={settings.touchLayout}
+          hasMap={settings.miniMap}
           onChange={(touchLayout) => change({ touchLayout })}
         />
       )}
@@ -191,9 +192,11 @@ function GameTab({
 
 function ButtonsTab({
   layout,
+  hasMap,
   onChange,
 }: {
   readonly layout: TouchLayout;
+  readonly hasMap: boolean;
   readonly onChange: (layout: TouchLayout) => void;
 }) {
   const [isEditing, setIsEditing] = useState(false);
@@ -204,7 +207,7 @@ function ButtonsTab({
         className="secondary"
         onClick={() => setIsEditing(true)}
       >
-        Move and resize buttons
+        {hasMap ? "Move buttons and map" : "Move and resize buttons"}
       </button>
       <Choice label="Scope button">
         {[false, true].map((holdToAim) => (
@@ -238,6 +241,7 @@ function ButtonsTab({
       {isEditing && (
         <TouchLayoutEditor
           layout={layout}
+          hasMap={hasMap}
           onChange={onChange}
           onDone={() => setIsEditing(false)}
         />

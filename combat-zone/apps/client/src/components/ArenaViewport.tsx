@@ -876,6 +876,7 @@ export function ArenaViewport({
           getPose={getPose}
           getArena={getArena}
           fire={fireRef.current}
+          layout={isTouch ? settings.touchLayout : null}
         />
       )}
 

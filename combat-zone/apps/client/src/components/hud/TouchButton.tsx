@@ -1,9 +1,10 @@
-import type { ComponentProps, CSSProperties, ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import {
   TOUCH_BUTTONS,
   type TouchButtonId,
   type TouchLayout,
 } from "../../touchLayout";
+import { placeStyle } from "./placeStyle";
 
 const FIRE_ICON = (
   <path d="M12 3c2.4 2.2 3.4 4.8 3.4 8v7H8.6v-7c0-3.2 1-5.8 3.4-8zM8.6 21h6.8" />
@@ -43,7 +44,7 @@ export function TouchButton({
       aria-label={TOUCH_BUTTONS[id]}
       {...props}
       className={`touch-button touch-${id} ${className}`}
-      style={buttonStyle(id, layout)}
+      style={placeStyle(id, layout)}
     >
       <svg
         viewBox="0 0 24 24"
@@ -57,21 +58,4 @@ export function TouchButton({
       </svg>
     </button>
   );
-}
-
-function buttonStyle(id: TouchButtonId, { opacity, places }: TouchLayout) {
-  const place = places[id];
-  const inside = (share: number) =>
-    `clamp(var(--diameter) / 2, ${share * 100}%, 100% - var(--diameter) / 2)`;
-  return {
-    "--touch-opacity": opacity,
-    ...(place && {
-      "--scale": place.scale,
-      left: inside(place.x),
-      top: inside(place.y),
-      right: "auto",
-      bottom: "auto",
-      translate: "-50% -50%",
-    }),
-  } as CSSProperties;
 }

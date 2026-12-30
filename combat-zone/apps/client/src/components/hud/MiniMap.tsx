@@ -1,5 +1,7 @@
 import { MAP_HALF_SIZE, MAP_PIXELS_PER_METRE } from "../../engine/arenaMap";
 import type { FireTracker, ViewPose } from "../../players/FireTracker";
+import type { TouchLayout } from "../../touchLayout";
+import { placeStyle } from "./placeStyle";
 import { useHudCanvas } from "./useHudCanvas";
 
 const VISIBLE_METRES = 21;
@@ -8,10 +10,12 @@ export interface MiniMapProps {
   readonly getPose: () => ViewPose | null;
   readonly getArena: () => HTMLCanvasElement | null;
   readonly fire: FireTracker;
+  /** Touch screens only: where the player put the map. */
+  readonly layout: TouchLayout | null;
 }
 
 /** The arena around the player, who always looks up. Enemies show by firing. */
-export function MiniMap({ getPose, getArena, fire }: MiniMapProps) {
+export function MiniMap({ getPose, getArena, fire, layout }: MiniMapProps) {
   const canvasRef = useHudCanvas((context, size) => {
     const pose = getPose();
     const arena = getArena();
@@ -73,5 +77,12 @@ export function MiniMap({ getPose, getArena, fire }: MiniMapProps) {
     context.fill();
   });
 
-  return <canvas ref={canvasRef} className="mini-map" aria-label="Mini-map" />;
+  return (
+    <canvas
+      ref={canvasRef}
+      className="mini-map"
+      style={layout ? placeStyle("map", layout) : undefined}
+      aria-label="Mini-map"
+    />
+  );
 }

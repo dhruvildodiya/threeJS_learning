@@ -2,31 +2,35 @@ import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   DEFAULT_TOUCH_LAYOUT,
-  TOUCH_BUTTONS,
   TOUCH_LAYOUT_RANGES,
-  type TouchButtonId,
-  type TouchButtonPlace,
+  TOUCH_PARTS,
   type TouchLayout,
+  type TouchPartId,
+  type TouchPlace,
 } from "../../touchLayout";
+import { placeStyle } from "../hud/placeStyle";
 import { TouchButton } from "../hud/TouchButton";
 import { useDrag } from "../hud/useDrag";
 import { Slider } from "./Slider";
 
 export interface TouchLayoutEditorProps {
   readonly layout: TouchLayout;
+  /** Whether the map is on; there is nothing to place otherwise. */
+  readonly hasMap: boolean;
   readonly onChange: (layout: TouchLayout) => void;
   readonly onDone: () => void;
 }
 
-/** The real buttons on the real screen, to drag wherever the thumbs are. */
+/** The real buttons and map on the real screen, to drag wherever the thumbs are. */
 export function TouchLayoutEditor({
   layout,
+  hasMap,
   onChange,
   onDone,
 }: TouchLayoutEditorProps) {
   const [draft, setDraft] = useState(layout);
   const latest = useRef(layout);
-  const [selected, setSelected] = useState<TouchButtonId>("fire");
+  const [selected, setSelected] = useState<TouchPartId>("fire");
   const [beforeReset, setBeforeReset] = useState<TouchLayout | null>(null);
   const screenRef = useRef<HTMLDivElement | null>(null);
 
@@ -39,13 +43,13 @@ export function TouchLayoutEditor({
     preview(next);
     onChange(next);
   };
-  const withPlace = (id: TouchButtonId, place: TouchButtonPlace) => ({
+  const withPlace = (id: TouchPartId, place: TouchPlace) => ({
     ...latest.current,
     places: { ...latest.current.places, [id]: place },
   });
 
   /** Where the button is now, also when it was never moved. */
-  const placeOf = (id: TouchButtonId): TouchButtonPlace => {
+  const placeOf = (id: TouchPartId): TouchPlace => {
     const saved = latest.current.places[id];
     const area = screenRef.current?.getBoundingClientRect();
     const button = screenRef.current
@@ -61,7 +65,7 @@ export function TouchLayoutEditor({
     };
   };
 
-  const move = (id: TouchButtonId, centerX: number, centerY: number) => {
+  const move = (id: TouchPartId, centerX: number, centerY: number) => {
     const area = screenRef.current?.getBoundingClientRect();
     const button = screenRef.current?.querySelector<HTMLElement>(`.touch-${id}`);
     if (!area || !button) {
@@ -94,6 +98,11 @@ export function TouchLayoutEditor({
     setBeforeReset(previous);
   };
 
+  // The map is big enough to cover "Done", so the panel makes way for it.
+  const map = hasMap ? draft.places.map : undefined;
+  const isPanelLow =
+    map !== undefined && map.y < 0.5 && map.x > 0.15 && map.x < 0.85;
+
   // Outside the menu, which hides while the buttons are being placed.
   const host = document.querySelector(".app-shell") ?? document.body;
   return createPortal(
@@ -104,14 +113,13 @@ export function TouchLayoutEditor({
       aria-label="Button layout"
     >
       <div className="layout-hud">Health and weapons</div>
-      <div className="mini-map layout-map">Map</div>
       <div className="touch-stick">
         <div />
       </div>
 
-      <div className="layout-panel">
+      <div className={isPanelLow ? "layout-panel layout-panel-low" : "layout-panel"}>
         <div className="layout-panel-head">
-          <strong>{TOUCH_BUTTONS[selected]}</strong>
+          <strong>{TOUCH_PARTS[selected]}</strong>
           <button type="button" className="secondary" onClick={reset}>
             {beforeReset ? "Undo reset" : "Reset all"}
           </button>
@@ -135,13 +143,16 @@ export function TouchLayoutEditor({
           shown={`${Math.round(draft.opacity * 100)}%`}
           onChange={(opacity) => apply({ ...latest.current, opacity })}
         />
-        <p>Drag a button to move it. Tap one to change its size.</p>
+        <p>Drag anything to move it. Tap it to change its size.</p>
       </div>
 
-      {(Object.keys(TOUCH_BUTTONS) as TouchButtonId[])
-        .filter((id) => id !== "fire-left" || draft.hasLeftFire)
+      {(Object.keys(TOUCH_PARTS) as TouchPartId[])
+        .filter(
+          (id) =>
+            (id !== "fire-left" || draft.hasLeftFire) && (id !== "map" || hasMap)
+        )
         .map((id) => (
-          <EditableButton
+          <EditablePart
             key={id}
             id={id}
             layout={draft}
@@ -164,7 +175,7 @@ export function TouchLayoutEditor({
   );
 }
 
-function EditableButton({
+function EditablePart({
   id,
   layout,
   isSelected,
@@ -172,7 +183,7 @@ function EditableButton({
   onMove,
   onDrop,
 }: {
-  readonly id: TouchButtonId;
+  readonly id: TouchPartId;
   readonly layout: TouchLayout;
   readonly isSelected: boolean;
   readonly onSelect: () => void;
@@ -204,11 +215,23 @@ function EditableButton({
       }
     },
   });
+  const className = isSelected ? "touch-selected" : "";
+  if (id === "map") {
+    return (
+      <div
+        className={`mini-map touch-map layout-map ${className}`}
+        style={placeStyle(id, layout)}
+        {...drag}
+      >
+        Map
+      </div>
+    );
+  }
   return (
     <TouchButton
       id={id}
       layout={layout}
-      className={isSelected ? "touch-selected" : ""}
+      className={className}
       {...drag}
     />
   );

@@ -11,8 +11,13 @@ export const TOUCH_BUTTONS = {
 
 export type TouchButtonId = keyof typeof TOUCH_BUTTONS;
 
-export interface TouchButtonPlace {
-  /** Centre of the button as a share of the screen, so it fits any phone. */
+/** Everything a player can place; the map comes first, so buttons lie on top. */
+export const TOUCH_PARTS = { map: "Mini-map", ...TOUCH_BUTTONS } as const;
+
+export type TouchPartId = keyof typeof TOUCH_PARTS;
+
+export interface TouchPlace {
+  /** Centre as a share of the screen, so it fits any phone. */
   readonly x: number;
   readonly y: number;
   readonly scale: number;
@@ -23,8 +28,8 @@ export interface TouchLayout {
   readonly hasLeftFire: boolean;
   /** Aims only while the button is down, instead of on until the next tap. */
   readonly holdToAim: boolean;
-  /** Buttons the player moved or resized; the others keep their usual spot. */
-  readonly places: Readonly<Partial<Record<TouchButtonId, TouchButtonPlace>>>;
+  /** What the player moved or resized; the rest keeps its usual spot. */
+  readonly places: Readonly<Partial<Record<TouchPartId, TouchPlace>>>;
 }
 
 export const TOUCH_LAYOUT_RANGES = {
@@ -48,8 +53,8 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-function parsePlace(raw: unknown): TouchButtonPlace | null {
-  const { x, y, scale } = (raw ?? {}) as Partial<TouchButtonPlace>;
+function parsePlace(raw: unknown): TouchPlace | null {
+  const { x, y, scale } = (raw ?? {}) as Partial<TouchPlace>;
   if (!isNumber(x) || !isNumber(y) || !isNumber(scale)) {
     return null;
   }
@@ -65,8 +70,8 @@ function parsePlace(raw: unknown): TouchButtonPlace | null {
 export function parseTouchLayout(raw: unknown): TouchLayout {
   const saved = (raw ?? {}) as Partial<TouchLayout>;
   const { min, max } = TOUCH_LAYOUT_RANGES.opacity;
-  const places: Partial<Record<TouchButtonId, TouchButtonPlace>> = {};
-  for (const id of Object.keys(TOUCH_BUTTONS) as TouchButtonId[]) {
+  const places: Partial<Record<TouchPartId, TouchPlace>> = {};
+  for (const id of Object.keys(TOUCH_PARTS) as TouchPartId[]) {
     const place = parsePlace(saved.places?.[id]);
     if (place) {
       places[id] = place;
