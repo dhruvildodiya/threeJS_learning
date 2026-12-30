@@ -157,6 +157,19 @@ function GameTab({
           </button>
         ))}
       </Choice>
+      <Choice label="Mini-map">
+        {[false, true].map((miniMap) => (
+          <button
+            key={String(miniMap)}
+            type="button"
+            className="secondary"
+            aria-pressed={settings.miniMap === miniMap}
+            onClick={() => change({ miniMap })}
+          >
+            {miniMap ? "On" : "Off"}
+          </button>
+        ))}
+      </Choice>
       {document.fullscreenEnabled && (
         <Choice label="Fullscreen">
           {[false, true].map((isOn) => (

@@ -16,6 +16,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { ArenaColliders } from "../physics/ArenaColliders";
+import { drawArenaMap } from "./arenaMap";
+import type { ViewPose } from "../players/FireTracker";
 import {
   PHYSICS_FIXED_TIMESTEP,
   PhysicsWorld,
@@ -139,6 +141,8 @@ export class GameEngine {
 
   private physicsWorld: PhysicsWorld | null = null;
   private arenaColliders: ArenaColliders | null = null;
+  private arenaMap: HTMLCanvasElement | null = null;
+  private readonly viewAngles = new THREE.Euler();
   private inputManager: InputManager | null = null;
   private fpsCamera: FirstPersonCamera | null = null;
   private playerController: PlayerController | null = null;
@@ -318,6 +322,7 @@ export class GameEngine {
     const colliderMeshes = this.environmentManager.getColliderMeshes();
     this.arenaColliders = new ArenaColliders(physicsWorld);
     this.arenaColliders.buildFromMeshes(colliderMeshes);
+    this.arenaMap = drawArenaMap(colliderMeshes);
 
     this.targetManager = new TrainingTargetManager(this.scene, physicsWorld);
     this.refreshTargets();
@@ -777,6 +782,18 @@ export class GameEngine {
     );
     const spawn = this.spawnPoints[clampedIndex];
     this.playerController.spawnAt(spawn.position, spawn.quaternion);
+  }
+
+  /** The arena from above, once it has loaded. */
+  getArenaMap(): HTMLCanvasElement | null {
+    return this.arenaMap;
+  }
+
+  /** Where the player's eyes are and which way they look. */
+  getViewPose(): ViewPose {
+    const { x, y, z } = this.camera.position;
+    this.viewAngles.setFromQuaternion(this.camera.quaternion, "YXZ");
+    return { x, y, z, yaw: this.viewAngles.y };
   }
 
   setCameraPreset(preset: CameraPreset): void {

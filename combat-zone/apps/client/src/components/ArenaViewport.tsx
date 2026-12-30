@@ -32,10 +32,8 @@ import type { StageLabel, StageView } from "../engine/MenuStage";
 import type { PlayerTelemetry } from "../player/PlayerController";
 import type { PlayerLifecycleSnapshot } from "../player/PlayerLifecycle";
 import type { PredictionDiagnostics } from "../player/PredictionReconciler";
-import {
-  CombatEventTracker,
-  computeDamageIndicatorAngle,
-} from "../players/combatEventUtils";
+import { CombatEventTracker } from "../players/combatEventUtils";
+import { FireTracker } from "../players/FireTracker";
 import type { RemoteInterpolationDiagnostics } from "../players/RemotePlayerManager";
 import {
   addKillFeedEntry,
@@ -54,7 +52,9 @@ import { codeOf } from "../player/keyBindings";
 import { CombatHud, isLowOnAmmo } from "./hud/CombatHud";
 import { Crosshair } from "./hud/Crosshair";
 import { DeathScreen, type KillerInfo } from "./hud/DeathScreen";
+import { FireMarks } from "./hud/FireMarks";
 import { KillFeed } from "./hud/KillFeed";
+import { MiniMap } from "./hud/MiniMap";
 import { ScoreHud } from "./hud/ScoreHud";
 import { Scoreboard } from "./hud/Scoreboard";
 import { TouchControls } from "./hud/TouchControls";
@@ -205,9 +205,6 @@ export function ArenaViewport({
   const [remoteDiag, setRemoteDiag] =
     useState<RemoteInterpolationDiagnostics | null>(null);
   const [damageFlashActive, setDamageFlashActive] = useState(false);
-  const [damageIndicatorAngle, setDamageIndicatorAngle] = useState<
-    number | null
-  >(null);
   const [mpRespawnRemaining, setMpRespawnRemaining] = useState(0);
   const [respawnDelay, setRespawnDelay] = useState<number>(
     GAME_CONFIG.respawnDelaySeconds
@@ -226,6 +223,7 @@ export function ArenaViewport({
   const matchStateRef = useRef<MatchState>(matchState);
   matchStateRef.current = matchState;
   const uiEventTrackerRef = useRef(new CombatEventTracker());
+  const fireRef = useRef(new FireTracker());
   const localSessionIdRef = useRef(localSessionId);
   localSessionIdRef.current = localSessionId;
   const localPlayerRef = useRef(localPlayer);
@@ -339,6 +337,15 @@ export function ArenaViewport({
     []
   );
 
+  const getPose = useCallback(
+    () => engineRef.current?.getViewPose() ?? null,
+    []
+  );
+  const getArena = useCallback(
+    () => engineRef.current?.getArenaMap() ?? null,
+    []
+  );
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.code === "F3") {
@@ -433,7 +440,7 @@ export function ArenaViewport({
       setMatchBanner(null);
       setKillFeed([]);
       setDamageFlashActive(false);
-      setDamageIndicatorAngle(null);
+      fireRef.current.clear();
       setHitMarkerActive(false);
       setKillMarkerActive(false);
       setMpRespawnRemaining(0);
@@ -485,6 +492,12 @@ export function ArenaViewport({
     }
     return registerShotEventHandler((event) => {
       engineRef.current?.handleRemoteShotEvent(event);
+      if (matchStateRef.current === "IN_PROGRESS") {
+        const pose = localPlayerRef.current?.isAlive
+          ? (engineRef.current?.getViewPose() ?? null)
+          : null;
+        fireRef.current.recordShot(event, pose, performance.now());
+      }
     });
   }, [registerShotEventHandler]);
 
@@ -503,29 +516,12 @@ export function ArenaViewport({
       }
       setDamageFlashActive(true);
       engineRef.current?.playHurt();
-      if (
-        lp &&
-        event.sourceX !== undefined &&
-        event.sourceZ !== undefined
-      ) {
-        setDamageIndicatorAngle(
-          computeDamageIndicatorAngle(
-            event.sourceX,
-            event.sourceZ,
-            lp.positionX,
-            lp.positionZ,
-            lp.yaw
-          )
-        );
-      } else {
-        setDamageIndicatorAngle(null);
-      }
+      fireRef.current.recordDamage(event, performance.now());
       if (damageTimerRef.current !== null) {
         window.clearTimeout(damageTimerRef.current);
       }
       damageTimerRef.current = window.setTimeout(() => {
         setDamageFlashActive(false);
-        setDamageIndicatorAngle(null);
         damageTimerRef.current = null;
       }, 220);
     });
@@ -632,7 +628,7 @@ export function ArenaViewport({
       setKillFeed([]);
       setIsScoreboardOpen(false);
       setDamageFlashActive(false);
-      setDamageIndicatorAngle(null);
+      fireRef.current.clear();
       setHitMarkerActive(false);
       setKillMarkerActive(false);
       setMpRespawnRemaining(0);
@@ -703,7 +699,7 @@ export function ArenaViewport({
       ) {
         setMpRespawnRemaining(0);
         setDamageFlashActive(false);
-        setDamageIndicatorAngle(null);
+        fireRef.current.clearIncoming();
         setHitMarkerActive(false);
         setKillMarkerActive(false);
         uiEventTrackerRef.current.reset();
@@ -752,6 +748,9 @@ export function ArenaViewport({
   const isLocalAlive = isMultiplayerConnected
     ? (localPlayer?.isAlive ?? false)
     : lifecycle?.state === "ALIVE";
+
+  const isPlaying =
+    isHudVisible && isLocalAlive && !isShowingResults && cameraMode === "fps";
 
   return (
     <div className="viewport-wrapper">
@@ -868,14 +867,16 @@ export function ArenaViewport({
         />
       )}
 
-      {cameraMode === "fps" && damageIndicatorAngle !== null && (
-        <div
-          className="damage-direction-ring"
-          aria-hidden="true"
-          style={{ transform: `translate(-50%, -50%) rotate(${damageIndicatorAngle}deg)` }}
-        >
-          <div className="damage-direction-arc" />
-        </div>
+      {isPlaying && isInMatch && (
+        <FireMarks getPose={getPose} fire={fireRef.current} />
+      )}
+
+      {isPlaying && settings.miniMap && !showDebug && (
+        <MiniMap
+          getPose={getPose}
+          getArena={getArena}
+          fire={fireRef.current}
+        />
       )}
 
       {!isShowingResults &&
@@ -1082,7 +1083,7 @@ export function ArenaViewport({
         )}
       </div>}
 
-      {isHudVisible && isLocalAlive && !isShowingResults && cameraMode === "fps" && (
+      {isPlaying && (
         <CombatHud
           health={health}
           healthPercent={healthPct}

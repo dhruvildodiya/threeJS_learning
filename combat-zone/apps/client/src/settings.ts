@@ -44,6 +44,7 @@ export interface GameSettings {
   readonly fieldOfView: number;
   readonly volume: number;
   readonly graphics: GraphicsQuality;
+  readonly miniMap: boolean;
   readonly crosshair: CrosshairSettings;
   readonly bindings: KeyBindings;
   readonly touchLayout: TouchLayout;
@@ -90,6 +91,7 @@ export function parseSettings(raw: Record<string, unknown>): GameSettings {
     fieldOfView: inRange(raw.fieldOfView, SETTING_RANGES.fieldOfView, 92),
     volume: inRange(raw.volume, SETTING_RANGES.volume, 0.7),
     graphics: raw.graphics === "low" ? "low" : "high",
+    miniMap: raw.miniMap !== false,
     crosshair: {
       shape:
         CROSSHAIR_SHAPES.find((shape) => shape === crosshair.shape) ?? "cross",

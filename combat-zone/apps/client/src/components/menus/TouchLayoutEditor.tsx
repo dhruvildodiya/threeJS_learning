@@ -104,6 +104,7 @@ export function TouchLayoutEditor({
       aria-label="Button layout"
     >
       <div className="layout-hud">Health and weapons</div>
+      <div className="mini-map layout-map">Map</div>
       <div className="touch-stick">
         <div />
       </div>

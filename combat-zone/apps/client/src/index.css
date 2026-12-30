@@ -45,23 +45,28 @@ body {
   outline: none;
 }
 
-.damage-direction-ring {
+.fire-marks {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 140px;
-  height: 140px;
+  z-index: 13;
+  width: clamp(200px, 44vmin, 380px);
+  aspect-ratio: 1;
+  translate: -50% -50%;
   pointer-events: none;
-  z-index: 12;
 }
 
-.damage-direction-arc {
-  width: 44px;
-  height: 8px;
-  margin: 0 auto;
-  border-radius: 999px;
-  background: rgba(239, 68, 68, 0.92);
-  box-shadow: 0 0 14px rgba(239, 68, 68, 0.8);
+.mini-map {
+  position: absolute;
+  top: 1rem;
+  left: 1.25rem;
+  z-index: 14;
+  width: clamp(130px, 21vmin, 210px);
+  aspect-ratio: 1;
+  pointer-events: none;
+  background: rgba(4, 7, 15, 0.72);
+  border: 2px solid rgba(241, 245, 251, 0.45);
+  border-radius: 50%;
 }
 
 .target-health-hud {
@@ -1718,6 +1723,17 @@ body:has(.touch) {
   left: calc(var(--safe-left) + 54 * var(--u));
 }
 
+/* Below the pause and scoreboard buttons, above the stick. */
+.touch .mini-map {
+  top: calc(max(0.7rem, env(safe-area-inset-top)) + 52 * var(--u));
+  left: var(--safe-left);
+  width: min(calc(88 * var(--u)), 25vh);
+}
+
+.touch:has(.touch-fire-left) .mini-map {
+  left: calc(var(--safe-left) + 62 * var(--u));
+}
+
 /* The thumbs own both corners, so health and weapons move between them. */
 .touch .hud-health {
   z-index: 1;
@@ -1867,6 +1883,15 @@ body:has(.touch) {
   height: calc(90 * var(--u));
   font-size: 0.85rem;
   color: var(--ink-soft);
+  border: 2px dashed rgba(241, 245, 251, 0.3);
+}
+
+.layout-map {
+  display: grid;
+  place-items: center;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+  background: none;
   border: 2px dashed rgba(241, 245, 251, 0.3);
 }
 
