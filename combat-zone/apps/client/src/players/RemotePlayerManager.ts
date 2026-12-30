@@ -196,6 +196,11 @@ export class RemotePlayerManager {
     }
   }
 
+  /** Kicks the shooter's gun and finds its muzzle; false if it is not drawn. */
+  playShot(sessionId: string, muzzle: THREE.Vector3): boolean {
+    return this.players.get(sessionId)?.playShot(muzzle) ?? false;
+  }
+
   update(deltaSeconds: number): void {
     if (this.isDisposed) {
       return;

@@ -161,6 +161,7 @@ export class GameEngine {
   private readonly muzzleOrigin = new THREE.Vector3();
   private readonly remoteOrigin = new THREE.Vector3();
   private readonly remoteMuzzlePos = new THREE.Vector3();
+  private readonly tracerStart = new THREE.Vector3();
   private spawnPoints: SpawnPoint[] = [];
 
   private cameraMode: CameraMode = "fps";
@@ -592,6 +593,12 @@ export class GameEngine {
       event.originY + event.dirY * 0.45,
       event.originZ + event.dirZ * 0.45
     );
+    // The server only knows the eyes; the flash belongs at the end of the gun.
+    if (this.remotePlayers.playShot(event.shooterSessionId, this.remoteMuzzlePos)) {
+      this.tracerStart.copy(this.remoteMuzzlePos);
+    } else {
+      this.tracerStart.copy(this.remoteOrigin);
+    }
     this.weaponEffects.spawnMuzzleFlash(this.remoteMuzzlePos);
     this.weaponAudio.playRemoteFire(event.weaponId, this.remoteMuzzlePos);
 
@@ -602,7 +609,7 @@ export class GameEngine {
           y: hit.positionY,
           z: hit.positionZ,
         };
-        this.weaponEffects.spawnTracer(this.remoteOrigin, endPoint);
+        this.weaponEffects.spawnTracer(this.tracerStart, endPoint);
         if (hit.hitType === "environment") {
           this.weaponEffects.spawnImpact({
             distance: hit.distance,
@@ -647,7 +654,7 @@ export class GameEngine {
           y: this.remoteOrigin.y + direction.y * maxRange,
           z: this.remoteOrigin.z + direction.z * maxRange,
         };
-    this.weaponEffects.spawnTracer(this.remoteOrigin, endPoint);
+    this.weaponEffects.spawnTracer(this.tracerStart, endPoint);
     if (localHit) {
       this.weaponEffects.spawnImpact(localHit, event.weaponId);
     }

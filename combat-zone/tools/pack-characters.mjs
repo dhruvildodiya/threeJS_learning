@@ -11,7 +11,15 @@ const CHARACTERS = {
   spacesuit: "male/Spacesuit.gltf",
   punk: "female/Punk.gltf",
 };
-const CLIPS = new Set(["Death", "Idle_Gun_Pointing", "Run_Shoot"]);
+const CLIPS = new Set([
+  "Death",
+  "Idle_Gun_Pointing",
+  "Run",
+  "Run_Back",
+  "Run_Left",
+  "Run_Right",
+  "Walk",
+]);
 
 mkdirSync(outDir, { recursive: true });
 for (const [name, source] of Object.entries(CHARACTERS)) {
@@ -19,6 +27,17 @@ for (const [name, source] of Object.entries(CHARACTERS)) {
   const gltf = JSON.parse(readFileSync(file, "utf8"));
   const bin = Buffer.from(gltf.buffers[0].uri.split(",")[1], "base64");
   gltf.animations = gltf.animations.filter((clip) => CLIPS.has(clip.name));
+
+  // Some characters come holding a pistol; the game gives them their gun.
+  const pistol = gltf.nodes.find((node) => node.name === "Pistol");
+  if (pistol) {
+    for (const node of gltf.nodes) {
+      node.children = node.children?.filter((i) => gltf.nodes[i] !== pistol);
+    }
+    gltf.meshes[pistol.mesh].primitives = gltf.meshes[pistol.mesh].primitives.slice(0, 1);
+    delete pistol.mesh;
+    delete pistol.skin;
+  }
 
   const accessorMap = new Map();
   const useAccessor = (index) => {
