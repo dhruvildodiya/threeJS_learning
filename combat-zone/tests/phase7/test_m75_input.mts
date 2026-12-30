@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import * as THREE from "../../apps/client/node_modules/three/build/three.module.js";
 import { FirstPersonCamera } from "../../apps/client/src/player/FirstPersonCamera.ts";
+import { gyroTurnRate } from "../../apps/client/src/player/gyroSensor.ts";
 import { InputManager } from "../../apps/client/src/player/InputManager.ts";
 import {
   DEFAULT_BINDINGS,
@@ -220,6 +221,39 @@ assert.equal(camera.fov, 30, "Sights zoom the same for everyone");
 assert.equal(view.getViewModelScale(), 1);
 assert.ok(Math.abs(turn() - hipTurn / 4) < 1e-9, "Half zoom, half sensitivity");
 
+// --- Gyro aiming -----------------------------------------------------------
+// Turns a phone about its own axes and compares where its back points.
+for (const angle of [0, 90, 180, 270]) {
+  const hold = new THREE.Quaternion().setFromAxisAngle(
+    new THREE.Vector3(0, 0, 1),
+    (-angle * Math.PI) / 180
+  );
+  for (const [alpha, beta] of [[60, 0], [0, 60], [-60, 0], [0, -60]]) {
+    const seconds = 1 / 60;
+    // The phone's attitude that shows an upright picture, then the small turn.
+    const phone = hold.clone().invert().multiply(
+      new THREE.Quaternion().setFromAxisAngle(
+        new THREE.Vector3(alpha, beta, 0).normalize(),
+        (Math.hypot(alpha, beta) * seconds * Math.PI) / 180
+      )
+    );
+    const seen = new THREE.Euler().setFromQuaternion(phone.multiply(hold), "YXZ");
+    const rate = gyroTurnRate(alpha, beta, angle);
+    assert.ok(Math.abs(rate.yaw * seconds - seen.y) < 1e-6, `Yaw held at ${angle}`);
+    assert.ok(Math.abs(rate.pitch * seconds - seen.x) < 1e-6, `Pitch held at ${angle}`);
+  }
+}
+const shake = gyroTurnRate(0, 0.2, 0).yaw;
+assert.ok(shake > 0 && shake < (0.2 * Math.PI) / 180 / 5, "Hand shake fades out");
+
+view.setAimSensitivity(1);
+view.setOrientation(0, 0);
+view.applyGyroTurn(0.1, 0.05);
+const scopedTurn = view.getOrientation();
+assert.ok(Math.abs(scopedTurn.yaw - 0.05) < 1e-9, "Half the turn at half the zoom");
+assert.ok(scopedTurn.yaw > 0 && scopedTurn.pitch > 0, "Left and up");
+console.log("ALL GYRO TESTS PASSED");
+
 // --- Saved settings --------------------------------------------------------
 const old = parseSettings({ name: "Ace", sensitivity: 0.003, graphics: "low" });
 assert.equal(old.sensitivity, 0.003, "Settings from before this update survive");
@@ -232,6 +266,12 @@ const odd = parseSettings({
 });
 assert.equal(odd.fieldOfView, 120);
 assert.equal(odd.crosshair.color, "white");
+assert.deepEqual(old.gyro, { mode: "off", sensitivity: 1.5, isInverted: false });
+assert.deepEqual(
+  parseSettings({ gyro: { mode: "scoped", sensitivity: 99, isInverted: true } }).gyro,
+  { mode: "scoped", sensitivity: 4, isInverted: true }
+);
+assert.equal(parseSettings({ gyro: { mode: "toString" } }).gyro.mode, "off");
 assert.deepEqual(old.touchLayout, {
   opacity: 1,
   hasLeftFire: false,

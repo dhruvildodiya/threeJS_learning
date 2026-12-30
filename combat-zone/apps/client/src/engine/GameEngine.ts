@@ -23,6 +23,7 @@ import {
 import {
   FirstPersonCamera,
 } from "../player/FirstPersonCamera";
+import { gyroSensor } from "../player/gyroSensor";
 import {
   InputManager,
   type MovementInputState,
@@ -72,7 +73,7 @@ import { FrameRenderer } from "./FrameRenderer";
 import { MenuStage, type StageLabel, type StageView } from "./MenuStage";
 import { NightSky } from "./NightSky";
 import type { MenuSound } from "../audio/menuSounds";
-import type { GameSettings } from "../settings";
+import type { GameSettings, GyroSettings } from "../settings";
 import {
   DEFAULT_ARENA_MODEL_URL,
   EnvironmentManager,
@@ -173,6 +174,11 @@ export class GameEngine {
   private movementSequence = 0;
   private isMultiplayerConnected = false;
   private isPracticeRange = false;
+  private gyroSettings: GyroSettings = {
+    mode: "off",
+    sensitivity: 1,
+    isInverted: false,
+  };
   private matchState: MatchState = "WAITING";
   private latestLocalServerState: PlayerStateSnapshot | null = null;
   private serverLocalAlive = true;
@@ -424,6 +430,7 @@ export class GameEngine {
   }
 
   applySettings(settings: GameSettings): void {
+    this.gyroSettings = settings.gyro;
     this.fpsCamera?.setSensitivity(settings.sensitivity);
     this.fpsCamera?.setAimSensitivity(settings.aimSensitivity);
     this.fpsCamera?.setFieldOfView(settings.fieldOfView);
@@ -933,6 +940,8 @@ export class GameEngine {
 
       const deltaSeconds = (nowMs - this.lastFrameTimeMs) / 1000;
       this.lastFrameTimeMs = nowMs;
+      // Taken every frame, so turning the phone in a menu never adds up.
+      const gyroTurn = gyroSensor.consumeTurn();
 
       if (this.cameraMode === "fps" && this.menuStage.isActive()) {
         // Keys and clicks made in the menus must not carry into the game.
@@ -1172,6 +1181,16 @@ export class GameEngine {
 
         const mouseDelta = this.inputManager.consumeMouseDelta();
         this.fpsCamera.applyMouseDelta(mouseDelta.x, mouseDelta.y);
+        const { mode, sensitivity, isInverted } = this.gyroSettings;
+        if (
+          this.inputManager.isPointerLocked() &&
+          (mode === "always" || (mode === "scoped" && isAiming))
+        ) {
+          this.fpsCamera.applyGyroTurn(
+            gyroTurn.yaw * sensitivity,
+            gyroTurn.pitch * sensitivity * (isInverted ? -1 : 1)
+          );
+        }
         this.fpsCamera.updateRecoil(deltaSeconds);
 
         const controller = this.playerController;

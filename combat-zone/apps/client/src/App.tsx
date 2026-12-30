@@ -21,6 +21,7 @@ import {
 import type { MatchResult, RoomSummary } from "@combat-zone/shared";
 import { loadSettings, saveSettings, type GameSettings } from "./settings";
 import { fillPhoneScreen, useIsTouch } from "./touch";
+import { useGyro } from "./components/menus/useGyro";
 
 function lobbyStage(room: RoomSummary): StageView {
   return {
@@ -78,6 +79,7 @@ export function App() {
   );
   const [settings, setSettings] = useState<GameSettings>(loadSettings);
   const isTouch = useIsTouch();
+  useGyro(isTouch && settings.gyro.mode !== "off");
   const [isPracticing, setIsPracticing] = useState(false);
   const [isPointerLocked, setIsPointerLocked] = useState(false);
   const [isArenaReady, setIsArenaReady] = useState(false);

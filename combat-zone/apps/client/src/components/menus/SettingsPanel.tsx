@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import {
   CROSSHAIR_COLORS,
   CROSSHAIR_SHAPES,
@@ -9,7 +9,9 @@ import {
 import { useIsTouch } from "../../touch";
 import type { TouchLayout } from "../../touchLayout";
 import { Crosshair } from "../hud/Crosshair";
+import { Choice } from "./Choice";
 import { toggleFullscreen, useIsFullscreen } from "./fullscreen";
+import { GyroTab } from "./GyroTab";
 import { KeySettings } from "./KeySettings";
 import { Slider } from "./Slider";
 import { TouchLayoutEditor } from "./TouchLayoutEditor";
@@ -24,10 +26,11 @@ const TABS = {
   crosshair: "Crosshair",
   keys: "Keys",
   buttons: "Buttons",
+  gyro: "Gyro",
 } as const;
 type Tab = keyof typeof TABS;
 const PC_TABS: readonly Tab[] = ["game", "crosshair", "keys"];
-const TOUCH_TABS: readonly Tab[] = ["game", "crosshair", "buttons"];
+const TOUCH_TABS: readonly Tab[] = ["game", "crosshair", "buttons", "gyro"];
 
 const SHAPE_LABELS: Readonly<Record<CrosshairSettings["shape"], string>> = {
   cross: "Cross",
@@ -74,6 +77,12 @@ export function SettingsPanel({ settings, onChange }: SettingsProps) {
         <ButtonsTab
           layout={settings.touchLayout}
           onChange={(touchLayout) => change({ touchLayout })}
+        />
+      )}
+      {tab === "gyro" && (
+        <GyroTab
+          gyro={settings.gyro}
+          onChange={(gyro) => change({ gyro: { ...settings.gyro, ...gyro } })}
         />
       )}
     </div>
@@ -268,20 +277,5 @@ function CrosshairTab({
         The lines open up when your shots get less accurate.
       </p>
     </>
-  );
-}
-
-function Choice({
-  label,
-  children,
-}: {
-  readonly label: string;
-  readonly children: ReactNode;
-}) {
-  return (
-    <div className="setting" role="group" aria-label={label}>
-      <span>{label}</span>
-      <div className="setting-choice">{children}</div>
-    </div>
   );
 }

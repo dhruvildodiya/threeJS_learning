@@ -103,6 +103,20 @@ export class FirstPersonCamera {
     this.applyRotation();
   }
 
+  /** Radians the phone turned; slower through a scope, like everything else. */
+  applyGyroTurn(yaw: number, pitch: number): void {
+    if (yaw === 0 && pitch === 0) {
+      return;
+    }
+    const zoomScale = this.standardFov / STANDARD_FOV;
+    this.yaw += yaw * zoomScale;
+    this.pitch = Math.max(
+      MIN_PITCH,
+      Math.min(MAX_PITCH, this.pitch + pitch * zoomScale)
+    );
+    this.applyRotation();
+  }
+
   /**
    * Eases towards the FOV of the sights, or the player's own when aimFov is
    * null. Sights zoom to the same FOV for everyone.

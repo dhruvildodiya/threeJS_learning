@@ -22,6 +22,16 @@ export interface CrosshairSettings {
   readonly size: number;
 }
 
+export const GYRO_MODES = ["off", "scoped", "always"] as const;
+
+/** Aiming by turning the phone. */
+export interface GyroSettings {
+  readonly mode: (typeof GYRO_MODES)[number];
+  /** How far the view turns for every degree the phone turns. */
+  readonly sensitivity: number;
+  readonly isInverted: boolean;
+}
+
 export interface GameSettings {
   readonly name: string;
   readonly characterId: number;
@@ -35,6 +45,7 @@ export interface GameSettings {
   readonly crosshair: CrosshairSettings;
   readonly bindings: KeyBindings;
   readonly touchLayout: TouchLayout;
+  readonly gyro: GyroSettings;
 }
 
 export const SETTING_RANGES = {
@@ -43,6 +54,7 @@ export const SETTING_RANGES = {
   fieldOfView: { min: 80, max: 120, step: 1 },
   volume: { min: 0, max: 1, step: 0.05 },
   crosshairSize: { min: 4, max: 16, step: 1 },
+  gyroSensitivity: { min: 0.3, max: 4, step: 0.1 },
 } as const;
 
 const STORAGE_KEY = "combat-zone:settings";
@@ -60,6 +72,7 @@ function inRange(
 /** Fills in whatever is missing or broken in saved settings. */
 export function parseSettings(raw: Record<string, unknown>): GameSettings {
   const crosshair = (raw.crosshair ?? {}) as Partial<CrosshairSettings>;
+  const gyro = (raw.gyro ?? {}) as Partial<GyroSettings>;
   return {
     name: sanitizePlayerName(raw.name),
     characterId: Math.round(
@@ -85,6 +98,15 @@ export function parseSettings(raw: Record<string, unknown>): GameSettings {
     },
     bindings: parseBindings(raw.bindings),
     touchLayout: parseTouchLayout(raw.touchLayout),
+    gyro: {
+      mode: GYRO_MODES.find((mode) => mode === gyro.mode) ?? "off",
+      sensitivity: inRange(
+        gyro.sensitivity,
+        SETTING_RANGES.gyroSensitivity,
+        1.5
+      ),
+      isInverted: gyro.isInverted === true,
+    },
   };
 }
 
