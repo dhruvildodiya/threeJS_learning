@@ -1,4 +1,4 @@
-import { MOVEMENT_CONFIG } from "@combat-zone/game-config";
+import { MOVEMENT_CONFIG, ShotAccuracy } from "@combat-zone/game-config";
 import type { MovementInput } from "@combat-zone/shared";
 import type { PlayerState } from "../rooms/schema/GameRoomState.js";
 import type { PlayerInputBuffer } from "./PlayerInputBuffer.js";
@@ -44,6 +44,8 @@ interface PlayerMotionState {
   lastProcessedInputSequence: number;
   stepBudget: number;
   starvedTicks: number;
+  isAiming: boolean;
+  readonly accuracy: ShotAccuracy;
 }
 
 export class ServerMovementController {
@@ -75,6 +77,8 @@ export class ServerMovementController {
       lastProcessedInputSequence: -1,
       stepBudget: 0,
       starvedTicks: STARVATION_TICKS,
+      isAiming: false,
+      accuracy: new ShotAccuracy(),
     });
   }
 
@@ -84,6 +88,32 @@ export class ServerMovementController {
 
   removePlayer(sessionId: string): void {
     this.motionStates.delete(sessionId);
+  }
+
+  getAccuracy(sessionId: string): ShotAccuracy | null {
+    return this.motionStates.get(sessionId)?.accuracy ?? null;
+  }
+
+  /**
+   * Plays the inputs a player sent before pulling the trigger, so the shot
+   * leaves from the place, stance and accuracy they saw.
+   */
+  catchUp(
+    sessionId: string,
+    playerState: PlayerState,
+    inputBuffer: PlayerInputBuffer
+  ): void {
+    const body = this.playerPhysics.getPlayer(sessionId);
+    const motion = this.motionStates.get(sessionId);
+    if (!body || !motion || !playerState.isAlive) {
+      return;
+    }
+    if (
+      this.processInputs(sessionId, body, motion, inputBuffer, MAX_STEP_BUDGET) > 0
+    ) {
+      motion.starvedTicks = 0;
+      this.publish(playerState, body, motion);
+    }
   }
 
   clear(): void {
@@ -143,17 +173,14 @@ export class ServerMovementController {
         motion.stepBudget + STEP_BUDGET_PER_TICK
       );
 
-      let processed = 0;
-      while (motion.stepBudget >= 1 && processed < MAX_INPUTS_PER_TICK) {
-        const input = inputBuffer.takeNextInput(sessionId);
-        if (!input) {
-          break;
-        }
-        this.simulateInput(body, motion, input, fixedDt);
-        motion.lastProcessedInputSequence = input.sequence;
-        motion.stepBudget -= 1;
-        processed++;
-      }
+      const processed = this.processInputs(
+        sessionId,
+        body,
+        motion,
+        inputBuffer,
+        MAX_INPUTS_PER_TICK,
+        fixedDt
+      );
 
       if (processed > 0) {
         motion.starvedTicks = 0;
@@ -174,6 +201,7 @@ export class ServerMovementController {
             isSprinting: false,
             isCrouching: body.isCrouching,
             jump: false,
+            isAiming: motion.isAiming,
           },
           fixedDt
         );
@@ -189,40 +217,70 @@ export class ServerMovementController {
         continue;
       }
 
-      const feet = this.playerPhysics.getFeetPosition(body);
-      if (playerState.positionX !== feet.x) playerState.positionX = feet.x;
-      if (playerState.positionY !== feet.y) playerState.positionY = feet.y;
-      if (playerState.positionZ !== feet.z) playerState.positionZ = feet.z;
-      if (playerState.velocityX !== motion.velocityX) {
-        playerState.velocityX = motion.velocityX;
+      this.publish(playerState, body, motion);
+    }
+  }
+
+  private processInputs(
+    sessionId: string,
+    body: ServerPlayerBody,
+    motion: PlayerMotionState,
+    inputBuffer: PlayerInputBuffer,
+    limit: number,
+    fixedDt: number = SERVER_FIXED_TIMESTEP
+  ): number {
+    let processed = 0;
+    while (motion.stepBudget >= 1 && processed < limit) {
+      const input = inputBuffer.takeNextInput(sessionId);
+      if (!input) {
+        break;
       }
-      if (playerState.velocityY !== motion.velocityY) {
-        playerState.velocityY = motion.velocityY;
-      }
-      if (playerState.velocityZ !== motion.velocityZ) {
-        playerState.velocityZ = motion.velocityZ;
-      }
-      if (playerState.yaw !== motion.yaw) playerState.yaw = motion.yaw;
-      if (playerState.pitch !== motion.pitch) playerState.pitch = motion.pitch;
-      if (playerState.isMoving !== motion.isMoving) {
-        playerState.isMoving = motion.isMoving;
-      }
-      if (playerState.isSprinting !== motion.isSprinting) {
-        playerState.isSprinting = motion.isSprinting;
-      }
-      if (playerState.isCrouching !== body.isCrouching) {
-        playerState.isCrouching = body.isCrouching;
-      }
-      if (playerState.isGrounded !== motion.isGrounded) {
-        playerState.isGrounded = motion.isGrounded;
-      }
-      if (
-        playerState.lastProcessedInputSequence !==
-        motion.lastProcessedInputSequence
-      ) {
-        playerState.lastProcessedInputSequence =
-          motion.lastProcessedInputSequence;
-      }
+      this.simulateInput(body, motion, input, fixedDt);
+      motion.lastProcessedInputSequence = input.sequence;
+      motion.stepBudget -= 1;
+      processed++;
+    }
+    return processed;
+  }
+
+  private publish(
+    playerState: PlayerState,
+    body: ServerPlayerBody,
+    motion: PlayerMotionState
+  ): void {
+    const feet = this.playerPhysics.getFeetPosition(body);
+    if (playerState.positionX !== feet.x) playerState.positionX = feet.x;
+    if (playerState.positionY !== feet.y) playerState.positionY = feet.y;
+    if (playerState.positionZ !== feet.z) playerState.positionZ = feet.z;
+    if (playerState.velocityX !== motion.velocityX) {
+      playerState.velocityX = motion.velocityX;
+    }
+    if (playerState.velocityY !== motion.velocityY) {
+      playerState.velocityY = motion.velocityY;
+    }
+    if (playerState.velocityZ !== motion.velocityZ) {
+      playerState.velocityZ = motion.velocityZ;
+    }
+    if (playerState.yaw !== motion.yaw) playerState.yaw = motion.yaw;
+    if (playerState.pitch !== motion.pitch) playerState.pitch = motion.pitch;
+    if (playerState.isMoving !== motion.isMoving) {
+      playerState.isMoving = motion.isMoving;
+    }
+    if (playerState.isSprinting !== motion.isSprinting) {
+      playerState.isSprinting = motion.isSprinting;
+    }
+    if (playerState.isCrouching !== body.isCrouching) {
+      playerState.isCrouching = body.isCrouching;
+    }
+    if (playerState.isGrounded !== motion.isGrounded) {
+      playerState.isGrounded = motion.isGrounded;
+    }
+    if (
+      playerState.lastProcessedInputSequence !==
+      motion.lastProcessedInputSequence
+    ) {
+      playerState.lastProcessedInputSequence =
+        motion.lastProcessedInputSequence;
     }
   }
 
@@ -313,5 +371,16 @@ export class ServerMovementController {
     motion.pitch = input.pitch;
     motion.isMoving = hasInput;
     motion.isSprinting = hasInput && isSprinting;
+    motion.isAiming = input.isAiming ?? false;
+    motion.accuracy.step(
+      {
+        isGrounded: motion.isGrounded,
+        isMoving: motion.isMoving,
+        isSprinting: motion.isSprinting,
+        isCrouching: body.isCrouching,
+      },
+      motion.isAiming,
+      fixedDt
+    );
   }
 }

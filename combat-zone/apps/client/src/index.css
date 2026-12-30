@@ -733,10 +733,15 @@ input {
 
 /* With sights up the dot marks the aim point, whatever the shape. */
 .crosshair-gap:not(.crosshair-ads)::before,
-.crosshair-dot i,
-.crosshair-ads i,
-.crosshair-hidden {
+.crosshair-scoped::before,
+.crosshair-dot i {
   display: none;
+}
+
+/* Over the sights the lines appear while moving, landing or in a long burst. */
+.crosshair-ads i,
+.crosshair-scoped i {
+  opacity: var(--unsteady, 0);
 }
 
 /* Hits still show their cross for a dot. */

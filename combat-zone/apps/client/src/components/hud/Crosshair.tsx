@@ -3,7 +3,7 @@ import { CROSSHAIR_COLORS, type CrosshairSettings } from "../../settings";
 
 export interface CrosshairProps {
   readonly look: CrosshairSettings;
-  readonly state?: "hit" | "kill" | "ads" | "hidden" | null;
+  readonly state?: "hit" | "kill" | "ads" | "scoped" | null;
 }
 
 export function Crosshair({ look, state }: CrosshairProps) {

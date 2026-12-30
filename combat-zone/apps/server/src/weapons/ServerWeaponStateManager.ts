@@ -54,7 +54,6 @@ export type FireResult =
       readonly accepted: true;
       readonly ownerSnapshot: OwnerWeaponStateSnapshot;
       readonly shotEvent: PendingShotEvent;
-      readonly isAiming: boolean;
       readonly viewTick: number | null;
     }
   | { readonly accepted: false; readonly reason: FireRejectionReason };
@@ -324,7 +323,6 @@ export class ServerWeaponStateManager {
       accepted: true,
       ownerSnapshot: this.toOwnerSnapshot(state),
       shotEvent,
-      isAiming: req.isAiming ?? false,
       viewTick: req.viewTick ?? null,
     };
   }

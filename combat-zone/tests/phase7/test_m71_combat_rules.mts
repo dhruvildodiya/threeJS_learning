@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import {
   ARENA_SPAWN_POINTS,
   WEAPONS,
-  computeSpreadRadians,
+  WEAPON_LIST,
+  getRecoilKick,
+  ShotAccuracy,
   createShotRng,
+  type WeaponDefinition,
 } from "../../packages/game-config/dist/index.js";
 import { sanitizePlayerName } from "../../packages/shared/dist/index.js";
 import { ServerPhysicsWorld } from "../../apps/server/dist/physics/ServerPhysicsWorld.js";
@@ -92,16 +95,62 @@ function makePlayer(id: string): PlayerState {
     isSprinting: false,
     isCrouching: false,
   };
+  const walking = { ...still, isMoving: true };
   const rifle = WEAPONS.pulse_rifle;
-  const hip = computeSpreadRadians(rifle, { ...still, isAiming: false });
-  const ads = computeSpreadRadians(rifle, { ...still, isAiming: true });
-  const moving = computeSpreadRadians(rifle, {
-    ...still,
-    isMoving: true,
-    isAiming: false,
-  });
-  assert.equal(hip, rifle.spreadRadians);
-  assert.ok(ads < hip && hip < moving);
+  const settled = (stance: typeof still, isAiming: boolean) => {
+    const accuracy = new ShotAccuracy();
+    for (let i = 0; i < 60; i++) accuracy.step(stance, isAiming, 1 / 60);
+    return accuracy;
+  };
+  const spread = (weapon: WeaponDefinition, stance: typeof still, isAiming: boolean) =>
+    settled(stance, isAiming).getSpreadRadians(weapon);
+  assert.equal(spread(rifle, still, false), rifle.spreadRadians);
+  for (const weapon of WEAPON_LIST) {
+    assert.ok(spread(weapon, still, true) < spread(weapon, still, false));
+    assert.ok(spread(weapon, still, false) < spread(weapon, walking, false));
+  }
+  const { rail_sniper: sniper, vortex_smg: smg } = WEAPONS;
+  assert.ok(spread(sniper, still, false) > 0.05, "No-scope shots are a gamble");
+  assert.ok(spread(sniper, still, true) < 0.0002, "The scope is exact");
+  assert.ok(
+    spread(smg, walking, false) < spread(rifle, walking, false),
+    "The SMG wins on the move"
+  );
+
+  // Stopping and aiming both take a moment, but not a long one.
+  const steps = (accuracy: ShotAccuracy, weapon: WeaponDefinition, isAiming: boolean, goal: number) => {
+    let count = 0;
+    while (accuracy.getSpreadRadians(weapon) > goal + 1e-9 && count < 120) {
+      accuracy.step(still, isAiming, 1 / 60);
+      count++;
+    }
+    return count / 60;
+  };
+  const stopping = steps(settled(walking, false), rifle, false, rifle.spreadRadians);
+  assert.ok(stopping > 0.05 && stopping <= 0.15, `Stopping took ${stopping} s`);
+  const scoping = steps(settled(still, false), sniper, true, 0.0002);
+  assert.ok(scoping > 0.1 && scoping <= 0.17, `Scoping took ${scoping} s`);
+
+  // Holding the trigger opens the spread; a short pause resets it and the pattern.
+  const burst = settled(still, false);
+  const places: number[] = [];
+  let last = burst.getSpreadRadians(rifle);
+  for (let shot = 0; shot < 10; shot++) {
+    places.push(burst.recordShot(rifle));
+    for (let i = 0; i < 6; i++) burst.step(still, false, 1 / 60);
+    assert.ok(burst.getSpreadRadians(rifle) > last, `Shot ${shot} opens it`);
+    last = burst.getSpreadRadians(rifle);
+  }
+  assert.deepEqual(places, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const recovery = steps(burst, rifle, false, rifle.spreadRadians);
+  assert.ok(recovery > 0.3 && recovery < 0.45, `Recovery took ${recovery} s`);
+  assert.equal(burst.recordShot(rifle), 0, "The pattern starts over");
+
+  for (const weapon of WEAPON_LIST) {
+    assert.deepEqual(getRecoilKick(weapon, 3), getRecoilKick(weapon, 3));
+    assert.ok(getRecoilKick(weapon, 0).pitch > 0);
+  }
+  assert.ok(getRecoilKick(rifle, 20).pitch < getRecoilKick(rifle, 0).pitch);
 
   const a = createShotRng(7);
   const b = createShotRng(7);

@@ -938,7 +938,7 @@ export function ArenaViewport({
                   ? "hit"
                   : isAiming
                     ? weaponState?.equipped?.id === "rail_sniper"
-                      ? "hidden"
+                      ? "scoped"
                       : "ads"
                     : null
             }

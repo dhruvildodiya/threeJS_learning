@@ -29,6 +29,8 @@ export const MovementInputSchema = z
     isSprinting: z.boolean(),
     isCrouching: z.boolean(),
     jump: z.boolean(),
+    /** Left out by pages opened before aiming took time. */
+    isAiming: z.boolean().optional(),
   })
   .strict();
 

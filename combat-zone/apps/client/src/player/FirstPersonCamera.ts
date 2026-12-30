@@ -157,13 +157,13 @@ export class FirstPersonCamera {
     }
   }
 
-  applyRecoil(pitchRadians: number, yawJitterRadians: number): void {
-    this.yaw += yawJitterRadians * 0.3;
+  applyRecoil(pitchRadians: number, yawRadians: number): void {
+    this.yaw += yawRadians * 0.3;
     this.pitch = Math.max(
       MIN_PITCH,
       Math.min(MAX_PITCH, this.pitch + pitchRadians * 0.3)
     );
-    this.recoilYawOffset += yawJitterRadians * 0.7;
+    this.recoilYawOffset += yawRadians * 0.7;
     this.recoilPitchOffset = Math.min(
       0.35,
       this.recoilPitchOffset + pitchRadians * 0.7
@@ -175,7 +175,8 @@ export class FirstPersonCamera {
     if (this.recoilPitchOffset === 0 && this.recoilYawOffset === 0) {
       return;
     }
-    const recovery = Math.min(1, Math.max(0, deltaSeconds) * 10);
+    // Exponential, so a gun kicks the same at any frame rate.
+    const recovery = 1 - Math.exp(-11 * Math.max(0, deltaSeconds));
     this.recoilPitchOffset += (0 - this.recoilPitchOffset) * recovery;
     this.recoilYawOffset += (0 - this.recoilYawOffset) * recovery;
 

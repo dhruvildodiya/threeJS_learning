@@ -63,8 +63,9 @@ export const ARENA_SPAWN_POINTS: readonly ArenaSpawnConfig[] = [
 
 export {
   COMBAT_CONFIG,
-  computeSpreadRadians,
   createShotRng,
+  getRecoilKick,
+  ShotAccuracy,
   type ShooterStance,
 } from "./combat.js";
 

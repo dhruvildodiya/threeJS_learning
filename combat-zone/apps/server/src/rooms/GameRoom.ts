@@ -4,7 +4,6 @@ import {
   COMBAT_CONFIG,
   GAME_CONFIG,
   WEAPONS,
-  computeSpreadRadians,
   createShotRng,
   type ArenaSpawnConfig,
 } from "@combat-zone/game-config";
@@ -217,6 +216,11 @@ export class GameRoom extends Room {
       if (!player) {
         return;
       }
+      this.movementController?.catchUp(
+        client.sessionId,
+        player,
+        this.inputBuffer
+      );
       const result = this.weaponStateManager.handleFireRequest(
         client.sessionId,
         payload,
@@ -228,8 +232,6 @@ export class GameRoom extends Room {
       this.vitals.endProtection(player);
       const hits = this.resolveShot(
         result.shotEvent,
-        player,
-        result.isAiming,
         result.viewTick
       );
       const damageResult = this.damageManager.processShotHits(
@@ -718,21 +720,17 @@ export class GameRoom extends Room {
 
   private resolveShot(
     shot: Omit<WeaponShotEvent, "hits">,
-    shooter: PlayerState,
-    isAiming: boolean,
     viewTick: number | null
   ): ShotHitResult[] {
     const { hitDetection, playerPhysics } = this;
     if (!hitDetection || !playerPhysics) {
       return [];
     }
-    const spreadRadians = computeSpreadRadians(WEAPONS[shot.weaponId], {
-      isAiming,
-      isGrounded: shooter.isGrounded,
-      isMoving: shooter.isMoving,
-      isSprinting: shooter.isSprinting,
-      isCrouching: shooter.isCrouching,
-    });
+    const weapon = WEAPONS[shot.weaponId];
+    const accuracy = this.movementController?.getAccuracy(shot.shooterSessionId);
+    const spreadRadians =
+      accuracy?.getSpreadRadians(weapon) ?? weapon.spreadRadians;
+    accuracy?.recordShot(weapon);
     return this.lagCompensator.rewindWhile(
       viewTick,
       this.state.serverTick,

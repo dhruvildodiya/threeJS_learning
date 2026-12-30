@@ -331,7 +331,7 @@ export class PlayerController {
     return this.isCrouching;
   }
 
-  getStance(): Omit<ShooterStance, "isAiming"> {
+  getStance(): ShooterStance {
     return {
       isGrounded: this.isGrounded,
       isMoving: this.horizontalSpeed > 0.1,

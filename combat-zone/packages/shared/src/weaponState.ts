@@ -41,6 +41,7 @@ export const WeaponFireRequestSchema = z
     yaw: z.number().finite().min(-Math.PI).max(Math.PI),
     pitch: z.number().finite().min(CAMERA_MIN_PITCH).max(CAMERA_MAX_PITCH),
     isNewTriggerPress: z.boolean(),
+    /** Unused; pages opened before aiming moved to movement input still send it. */
     isAiming: z.boolean().optional(),
     /** Server tick the shooter was looking at (remote players are drawn in the past). */
     viewTick: z.number().finite().min(0).optional(),

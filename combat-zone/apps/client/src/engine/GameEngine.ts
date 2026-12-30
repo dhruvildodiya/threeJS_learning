@@ -1,7 +1,8 @@
 import {
   WEAPONS,
   WEAPON_LIST,
-  computeSpreadRadians,
+  getRecoilKick,
+  ShotAccuracy,
   type WeaponId,
 } from "@combat-zone/game-config";
 import type {
@@ -194,7 +195,9 @@ export class GameEngine {
   private bufferedFireUntilMs = 0;
   private autoReloadRequested = false;
   private stepDistance = 0;
+  private readonly shotAccuracy = new ShotAccuracy();
   private lastSpreadPx = -1;
+  private lastUnsteadiness = -1;
   private pendingCasing: { weaponId: WeaponId; seconds: number } | null = null;
   private readonly ejectOrigin = new THREE.Vector3();
   private readonly ejectVelocity = new THREE.Vector3();
@@ -685,6 +688,7 @@ export class GameEngine {
         this.localSessionId = null;
         this.movementSequence = 0;
         this.shotSequence = 0;
+        this.shotAccuracy.reset();
         this.lastMultiplayerFireAtMs = Number.NEGATIVE_INFINITY;
         this.combatEvents.reset();
         this.weaponEffects.clearTemporaryEffects();
@@ -709,6 +713,7 @@ export class GameEngine {
       this.predictionReconciler.reset();
       this.movementSequence = 0;
       this.shotSequence = 0;
+      this.shotAccuracy.reset();
       this.lastMultiplayerFireAtMs = Number.NEGATIVE_INFINITY;
       this.cancelWeaponHandling();
       this.weaponEffects.clearTemporaryEffects();
@@ -738,6 +743,7 @@ export class GameEngine {
       this.predictionReconciler.reset();
       this.movementSequence = 0;
       this.shotSequence = 0;
+      this.shotAccuracy.reset();
       this.lastMultiplayerFireAtMs = Number.NEGATIVE_INFINITY;
       this.weaponEffects.clearTemporaryEffects();
       this.combatEvents.reset();
@@ -751,6 +757,7 @@ export class GameEngine {
       this.combatEvents.reset();
     } else if (!wasAlive && localPlayer.isAlive) {
       this.shotSequence = 0;
+      this.shotAccuracy.reset();
       this.lastMultiplayerFireAtMs = Number.NEGATIVE_INFINITY;
       this.cancelWeaponHandling();
       this.weaponEffects.clearTemporaryEffects();
@@ -943,7 +950,10 @@ export class GameEngine {
   }
 
   /** Crosshair gap mirrors real accuracy; written straight to CSS to skip React. */
-  private publishCrosshairSpread(spreadRadians: number): void {
+  private publishCrosshairSpread(
+    spreadRadians: number,
+    steadyRadians: number
+  ): void {
     const halfFov = THREE.MathUtils.degToRad(this.camera.fov / 2);
     const px = Math.round(
       (Math.tan(spreadRadians) / Math.tan(halfFov)) *
@@ -952,6 +962,16 @@ export class GameEngine {
     if (px !== this.lastSpreadPx) {
       this.lastSpreadPx = px;
       this.canvas.parentElement?.style.setProperty("--spread", `${px}px`);
+    }
+    // Over the sights the lines only fade in while the gun is not steady.
+    const unsteadiness =
+      Math.round(Math.min(1, (spreadRadians - steadyRadians) / 0.008) * 20) / 20;
+    if (unsteadiness !== this.lastUnsteadiness) {
+      this.lastUnsteadiness = unsteadiness;
+      this.canvas.parentElement?.style.setProperty(
+        "--unsteady",
+        String(unsteadiness)
+      );
     }
   }
 
@@ -1084,9 +1104,15 @@ export class GameEngine {
 
         const stance = this.playerController.getStance();
         const spread = equipped
-          ? computeSpreadRadians(equipped.definition, { ...stance, isAiming })
+          ? this.shotAccuracy.getSpreadRadians(equipped.definition)
           : 0;
-        this.publishCrosshairSpread(spread);
+        this.publishCrosshairSpread(
+          spread,
+          equipped
+            ? equipped.definition.spreadRadians *
+                equipped.definition.adsSpreadMultiplier
+            : 0
+        );
         this.updateZoom(
           isAiming && equipped ? equipped.definition.adsFov : null,
           stance.isSprinting && stance.isMoving ? 5 : 0,
@@ -1121,7 +1147,6 @@ export class GameEngine {
                 yaw,
                 pitch,
                 isNewTriggerPress: firePressed,
-                isAiming,
                 ...(viewTick !== null ? { viewTick } : {}),
               });
               firedWeapon = equipped;
@@ -1179,12 +1204,13 @@ export class GameEngine {
           const crouchRecoilScale = this.playerController.getIsCrouching()
             ? 0.65
             : 1.0;
-          const effectiveRecoil =
-            def.recoilPitch * adsRecoilScale * crouchRecoilScale;
+          const recoilScale = adsRecoilScale * crouchRecoilScale;
+          const effectiveRecoil = def.recoilPitch * recoilScale;
+          const kick = getRecoilKick(def, this.shotAccuracy.recordShot(def));
 
           this.fpsCamera.applyRecoil(
-            effectiveRecoil,
-            (Math.random() - 0.5) * effectiveRecoil * 0.4
+            kick.pitch * recoilScale,
+            kick.yaw * recoilScale + (Math.random() - 0.5) * effectiveRecoil * 0.2
           );
           this.weaponViewModels.triggerFireFeedback(effectiveRecoil);
           this.pendingCasing = {
@@ -1230,6 +1256,7 @@ export class GameEngine {
 
         this.physicsWorld.step(deltaSeconds, (fixedDt) => {
           controller.fixedUpdate(fixedDt, inputState);
+          this.shotAccuracy.step(controller.getStance(), isAiming, fixedDt);
           inputManager.consumeJump();
           // Online, idle frames are sent too: the server only moves players on input.
           if (this.isMultiplayerConnected && this.matchState === "IN_PROGRESS") {
@@ -1243,6 +1270,7 @@ export class GameEngine {
               isSprinting: inputState.sprint,
               isCrouching: inputState.crouch,
               jump: inputState.jump,
+              isAiming,
             };
             this.predictionReconciler.recordSentInput(movementInput);
             this.options.onMovementInput?.(movementInput);
