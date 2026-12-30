@@ -2,6 +2,9 @@ import type { MatchResult, MatchState } from "./matchState.js";
 
 export const GAME_ROOM_NAME = "game_room" as const;
 
+/** Answers with the id of the running server; a restart changes it. */
+export const SERVER_ID_PATH = "/server-id" as const;
+
 export type ConnectionStatus =
   | "disconnected"
   | "connecting"
@@ -36,6 +39,8 @@ export interface PlayerStateSnapshot {
   readonly deaths: number;
   readonly score: number;
   readonly isReady: boolean;
+  /** False while their place is held after a lost connection. */
+  readonly isConnected: boolean;
   readonly rematchVote: boolean;
 }
 

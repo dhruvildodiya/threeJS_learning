@@ -452,11 +452,9 @@ export class GameRoom extends Room {
     );
   }
 
-  /** Connection lost mid-match: hold the player's slot, score and weapons. */
+  /** Connection lost: hold the player's place, score and weapons for a while. */
   override onDrop(client: Client): void {
-    if (!this.matchManager.isMatchInProgress()) {
-      return;
-    }
+    this.setConnected(client, false);
     this.allowReconnection(client, COMBAT_CONFIG.reconnectWindowSeconds).catch(
       () => {
         // Window expired; Colyseus follows up with onLeave.
@@ -465,11 +463,20 @@ export class GameRoom extends Room {
   }
 
   override onReconnect(client: Client): void {
+    this.setConnected(client, true);
     const ownerSnapshot = this.weaponStateManager.getOwnerSnapshot(
       client.sessionId
     );
     if (ownerSnapshot) {
       client.send(OWNER_WEAPON_STATE_MESSAGE, ownerSnapshot);
+    }
+  }
+
+  private setConnected(client: Client, isConnected: boolean): void {
+    const player = this.state.players.get(client.sessionId);
+    if (player) {
+      player.isConnected = isConnected;
+      this.updateLobbyEligibility();
     }
   }
 
@@ -809,15 +816,9 @@ export class GameRoom extends Room {
 
   private updateLobbyEligibility(): void {
     if (this.matchManager.getState() === "COUNTDOWN") {
-      let stillEligible = this.state.players.size >= GAME_CONFIG.minPlayersToStart;
-      if (stillEligible) {
-        for (const player of this.state.players.values()) {
-          if (!player.isReady) {
-            stillEligible = false;
-            break;
-          }
-        }
-      }
+      const stillEligible =
+        this.state.players.size >= GAME_CONFIG.minPlayersToStart &&
+        this.matchManager.isEveryoneReady(this.state.players);
       if (!stillEligible) {
         this.matchManager.cancelCountdown();
       }

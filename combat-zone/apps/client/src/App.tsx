@@ -31,7 +31,7 @@ function lobbyStage(room: RoomSummary): StageView {
       key: player.sessionId,
       characterId: player.characterId,
       weaponId: "pulse_rifle",
-      isReady: player.isReady,
+      isReady: player.isReady && player.isConnected,
     })),
   };
 }
@@ -90,7 +90,14 @@ export function App() {
 
   useEffect(() => {
     const unsubscribe = client.subscribe(setSnapshot);
+    const leave = (event: PageTransitionEvent) => {
+      if (!event.persisted) {
+        client.leaveBeforeUnload();
+      }
+    };
+    window.addEventListener("pagehide", leave);
     return () => {
+      window.removeEventListener("pagehide", leave);
       unsubscribe();
       void client.disconnect();
     };

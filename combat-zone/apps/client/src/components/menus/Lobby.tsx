@@ -20,6 +20,10 @@ export function describeWait(room: RoomSummary): string {
       ? "Waiting for one more player"
       : `Waiting for ${missing} more players`;
   }
+  const away = room.players.find((player) => !player.isConnected);
+  if (away) {
+    return `Waiting for ${away.name} to reconnect`;
+  }
   const readyCount = room.players.filter((player) => player.isReady).length;
   return `${readyCount} of ${room.playerCount} ready`;
 }
@@ -42,8 +46,12 @@ export function Lobby({
             player.sessionId === room.localPlayer?.sessionId
               ? `${player.name} (you)`
               : player.name,
-          note: player.isReady ? "Ready" : "Not ready",
-          isReady: player.isReady,
+          note: !player.isConnected
+            ? "Reconnecting"
+            : player.isReady
+              ? "Ready"
+              : "Not ready",
+          isReady: player.isReady && player.isConnected,
         }))}
       />
       <div className="menu-card">

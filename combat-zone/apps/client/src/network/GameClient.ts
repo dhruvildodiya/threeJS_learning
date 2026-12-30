@@ -1,4 +1,4 @@
-import { Client, type Room } from "@colyseus/sdk";
+import { Client, CloseCode, type Room } from "@colyseus/sdk";
 import { GAME_CONFIG } from "@combat-zone/game-config";
 import {
   GAME_ROOM_NAME,
@@ -11,6 +11,7 @@ import {
   PLAYER_READY_MESSAGE,
   PLAYER_RESPAWNED_MESSAGE,
   REMATCH_VOTE_MESSAGE,
+  SERVER_ID_PATH,
   SHOT_HIT_CONFIRMED_MESSAGE,
   WEAPON_FIRE_MESSAGE,
   WEAPON_RELOAD_MESSAGE,
@@ -62,9 +63,11 @@ interface SyncedPlayerState {
   score: number;
   isReady: boolean;
   rematchVote: boolean;
+  isConnected: boolean;
 }
 
 interface SyncedRoomState {
+  serverId: string;
   players: {
     size: number;
     forEach: (callback: (player: SyncedPlayerState, key: string) => void) => void;
@@ -120,6 +123,12 @@ const DEFAULT_SERVER_URL =
     ? globalThis.location.origin
     : `ws://${globalThis.location?.hostname || "localhost"}:2567`);
 
+const UNREACHABLE = "Can't reach the game server. Try again in a moment.";
+const SERVER_RESTARTED =
+  "The game server restarted, so that room is gone. Start a new one to keep playing.";
+const AWAY_TOO_LONG =
+  "You were disconnected for too long and lost your place. You can join again.";
+
 function describeConnectionError(error: unknown): string {
   const message = error instanceof Error ? error.message : "";
   if (/not found/i.test(message)) {
@@ -129,7 +138,7 @@ function describeConnectionError(error: unknown): string {
     return "That room is full.";
   }
   console.warn("[GameClient] Connection failed:", error);
-  return "Can't reach the game server. Try again in a moment.";
+  return UNREACHABLE;
 }
 
 export class GameClient {
@@ -154,7 +163,7 @@ export class GameClient {
     isReconnecting: false,
   };
 
-  constructor(serverUrl: string = DEFAULT_SERVER_URL) {
+  constructor(private readonly serverUrl: string = DEFAULT_SERVER_URL) {
     this.client = new Client(serverUrl);
   }
 
@@ -249,6 +258,7 @@ export class GameClient {
         ownerWeaponState: null,
         error: null,
         lastEvent: null,
+        isReconnecting: false,
       });
       return;
     }
@@ -410,8 +420,67 @@ export class GameClient {
     return attempt;
   }
 
+  /** The page is closing: free the place at once instead of holding it. */
+  leaveBeforeUnload(): void {
+    // Mid-match it stays held, as for any other lost connection.
+    if (this.snapshot.room?.matchState !== "IN_PROGRESS") {
+      void this.disconnect();
+    }
+  }
+
+  /** The server no longer knows this player: say why instead of retrying. */
+  private async giveUpRoom(
+    room: Room<SyncedRoomState>,
+    serverId: string
+  ): Promise<void> {
+    const generation = this.connectionGeneration;
+    this.room = null;
+    this.knownPlayerIds.clear();
+    void room.leave();
+
+    const currentServerId = await this.fetchServerId();
+    if (generation !== this.connectionGeneration) {
+      return;
+    }
+    this.showRoomLost(
+      currentServerId === null
+        ? UNREACHABLE
+        : currentServerId === serverId
+          ? AWAY_TOO_LONG
+          : SERVER_RESTARTED
+    );
+  }
+
+  private async fetchServerId(): Promise<string | null> {
+    try {
+      const response = await fetch(
+        new URL(SERVER_ID_PATH, this.serverUrl.replace(/^ws/, "http")),
+        { signal: AbortSignal.timeout(5000) }
+      );
+      return response.ok ? await response.text() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private showRoomLost(error: string): void {
+    this.updateSnapshot({
+      status: "disconnected",
+      sessionId: null,
+      room: null,
+      ownerWeaponState: null,
+      error,
+      lastEvent: "Disconnected unexpectedly",
+      isReconnecting: false,
+    });
+  }
+
   private attachRoom(room: Room<SyncedRoomState>): void {
     this.room = room;
+    let serverId = "";
+    // By default a drop in the first seconds is final, which is just when
+    // people on phones switch apps to send the invite.
+    room.reconnection.minUptime = 0;
     this.knownPlayerIds.clear();
 
     const syncState = (state: SyncedRoomState) => {
@@ -454,6 +523,7 @@ export class GameClient {
           score: player.score ?? 0,
           isReady: player.isReady ?? false,
           rematchVote: player.rematchVote ?? false,
+          isConnected: player.isConnected ?? true,
         };
         players.push(snapshot);
         currentIds.add(player.sessionId);
@@ -465,6 +535,7 @@ export class GameClient {
         }
       });
 
+      serverId = state.serverId;
       observeServerTime(state.serverTimeMs);
 
       let lastEvent = this.snapshot.lastEvent;
@@ -627,7 +698,12 @@ export class GameClient {
     });
 
     room.onError((code, message) => {
-      if (this.room !== room) {
+      // Without a code it is only the socket: a drop or another retry follows.
+      if (this.room !== room || typeof code !== "number") {
+        return;
+      }
+      if (this.snapshot.isReconnecting) {
+        void this.giveUpRoom(room, serverId);
         return;
       }
       this.updateSnapshot({
@@ -636,21 +712,19 @@ export class GameClient {
       });
     });
 
-    room.onLeave((code, reason) => {
+    room.onLeave((code) => {
       if (this.room !== room) {
         return;
       }
       this.room = null;
       this.knownPlayerIds.clear();
-      this.updateSnapshot({
-        status: "disconnected",
-        sessionId: null,
-        room: null,
-        ownerWeaponState: null,
-        error: `Lost connection to the match (${code})${reason ? `: ${reason}` : ""}`,
-        lastEvent: "Disconnected unexpectedly",
-        isReconnecting: false,
-      });
+      this.showRoomLost(
+        code === CloseCode.SERVER_SHUTDOWN
+          ? SERVER_RESTARTED
+          : code === CloseCode.FAILED_TO_RECONNECT
+            ? UNREACHABLE
+            : "Lost connection to the match. Try again in a moment."
+      );
     });
   }
 

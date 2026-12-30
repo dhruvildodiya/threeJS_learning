@@ -1,5 +1,6 @@
 import { MapSchema, Schema, type } from "@colyseus/schema";
 import { GAME_CONFIG } from "@combat-zone/game-config";
+import { SERVER_ID } from "../../serverId.js";
 
 export class PlayerState extends Schema {
   @type("string") sessionId: string = "";
@@ -30,10 +31,12 @@ export class PlayerState extends Schema {
   @type("number") score: number = 0;
   @type("boolean") isReady: boolean = false;
   @type("boolean") rematchVote: boolean = false;
+  @type("boolean") isConnected: boolean = true;
 }
 
 export class GameRoomState extends Schema {
   @type({ map: PlayerState }) players = new MapSchema<PlayerState>();
+  @type("string") serverId: string = SERVER_ID;
   @type("number") minPlayers: number = GAME_CONFIG.minPlayersToStart;
   @type("number") maxPlayers: number = GAME_CONFIG.maxPlayersPerRoom;
   @type("number") matchId: number = 0;

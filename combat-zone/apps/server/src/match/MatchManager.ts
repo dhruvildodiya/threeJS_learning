@@ -154,8 +154,13 @@ export class MatchManager {
     if (players.size < GAME_CONFIG.minPlayersToStart) {
       return false;
     }
+    return this.isEveryoneReady(players);
+  }
+
+  /** Nobody starts without a player who is still reconnecting. */
+  isEveryoneReady(players: Map<string, PlayerState>): boolean {
     for (const player of players.values()) {
-      if (!player.isReady) {
+      if (!player.isReady || !player.isConnected) {
         return false;
       }
     }
