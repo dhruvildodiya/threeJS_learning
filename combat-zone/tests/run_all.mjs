@@ -37,6 +37,7 @@ const suites = [
   "tests/phase7/test_m84_shot_agreement.mts",
   "tests/phase7/test_m85_arena_copies.mts",
   "tests/phase7/test_m86_practice_bots.mts",
+  "tests/phase7/test_m87_full_room.mts",
 ];
 
 // Suites are independent processes, so run a few side by side.

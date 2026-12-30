@@ -9,9 +9,9 @@ export interface ScoreHudProps {
   readonly matchEndsAtMs: number;
 }
 
-/** You against the best of the others, racing outwards to the score limit. */
+/** You against everyone else. A single rival gets as much room as you do. */
 export function ScoreHud({ score, rivals, matchEndsAtMs }: ScoreHudProps) {
-  const rival = sortScoreboardPlayers(rivals)[0];
+  const ranked = sortScoreboardPlayers(rivals);
   return (
     <div className="score-hud" aria-label="Score">
       <ScoreSide className="score-side score-you" name="You" score={score} />
@@ -19,11 +19,22 @@ export function ScoreHud({ score, rivals, matchEndsAtMs }: ScoreHudProps) {
         <MatchTimerHud isActive matchEndsAtMs={matchEndsAtMs} />
         <small>First to {GAME_CONFIG.matchScoreLimit}</small>
       </div>
-      <ScoreSide
-        className="score-side score-rival"
-        name={rival?.name ?? "Nobody"}
-        score={rival?.score ?? 0}
-      />
+      {ranked.length > 1 ? (
+        <ol className="score-rivals">
+          {ranked.map(({ sessionId, name, score: rivalScore }) => (
+            <li key={sessionId}>
+              <strong key={rivalScore}>{rivalScore}</strong>
+              <span>{name}</span>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <ScoreSide
+          className="score-side score-rival"
+          name={ranked[0]?.name ?? "Nobody"}
+          score={ranked[0]?.score ?? 0}
+        />
+      )}
     </div>
   );
 }
