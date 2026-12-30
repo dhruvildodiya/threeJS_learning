@@ -453,8 +453,9 @@ export class GameRoom extends Room {
   }
 
   /** Connection lost: hold the player's place, score and weapons for a while. */
-  override onDrop(client: Client): void {
+  override onDrop(client: Client, code?: number): void {
     this.setConnected(client, false);
+    this.logConnection("Connection lost", client, code);
     this.allowReconnection(client, COMBAT_CONFIG.reconnectWindowSeconds).catch(
       () => {
         // Window expired; Colyseus follows up with onLeave.
@@ -464,12 +465,20 @@ export class GameRoom extends Room {
 
   override onReconnect(client: Client): void {
     this.setConnected(client, true);
+    this.logConnection("Player is back", client);
     const ownerSnapshot = this.weaponStateManager.getOwnerSnapshot(
       client.sessionId
     );
     if (ownerSnapshot) {
       client.send(OWNER_WEAPON_STATE_MESSAGE, ownerSnapshot);
     }
+  }
+
+  private logConnection(event: string, client: Client, code?: number): void {
+    const reason = code === undefined ? "" : `, code=${code}`;
+    console.log(
+      `[GameRoom] ${event}: ${client.sessionId} (room=${this.roomId}, match=${this.state.matchState}${reason})`
+    );
   }
 
   private setConnected(client: Client, isConnected: boolean): void {
@@ -480,7 +489,7 @@ export class GameRoom extends Room {
     }
   }
 
-  override onLeave(client: Client): void {
+  override onLeave(client: Client, code?: number): void {
     const leavingBody = this.playerPhysics?.getPlayer(client.sessionId);
     if (leavingBody) {
       this.hitDetection?.unregisterPlayer(leavingBody.collider.handle);
@@ -519,7 +528,7 @@ export class GameRoom extends Room {
     }
 
     console.log(
-      `[GameRoom] Player left: ${client.sessionId} (room=${this.roomId}, players=${this.state.players.size}/${this.maxClients})`
+      `[GameRoom] Player left: ${client.sessionId} (room=${this.roomId}, players=${this.state.players.size}/${this.maxClients}, code=${code})`
     );
   }
 
