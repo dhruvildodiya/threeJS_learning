@@ -1,3 +1,4 @@
+import { PracticeChoice } from "./PracticeChoice";
 import { SettingsPanel, type SettingsProps } from "./SettingsPanel";
 
 export interface PauseMenuProps extends SettingsProps {
@@ -20,6 +21,9 @@ export function PauseMenu({
         <button type="button" className="menu-primary" onClick={onResume}>
           {isMatchLive ? "Back to the fight" : "Start shooting"}
         </button>
+        {!isMatchLive && (
+          <PracticeChoice settings={settings} onChange={onChange} />
+        )}
         <SettingsPanel settings={settings} onChange={onChange} />
         <nav className="menu-list" aria-label="Pause menu">
           <button type="button" data-back onClick={onLeave}>

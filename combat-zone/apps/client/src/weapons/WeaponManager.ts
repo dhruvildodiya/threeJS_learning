@@ -70,6 +70,12 @@ export class WeaponInstance {
     return true;
   }
 
+  refill(): void {
+    this.cancelReload();
+    this.ammoInMagazine = this.definition.magazineSize;
+    this.reserveAmmo = this.definition.reserveAmmo;
+  }
+
   cancelReload(): void {
     this.isReloading = false;
     this.reloadRemainingSeconds = 0;
@@ -241,6 +247,12 @@ export class WeaponManager {
   update(deltaSeconds: number): boolean {
     const equipped = this.getEquippedWeapon();
     return equipped ? equipped.updateReload(deltaSeconds) : false;
+  }
+
+  refill(): void {
+    for (const weapon of this.instances.values()) {
+      weapon.refill();
+    }
   }
 
   getEquippedWeapon(): WeaponInstance | null {

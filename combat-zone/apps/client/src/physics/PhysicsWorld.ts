@@ -51,6 +51,11 @@ export class PhysicsWorld {
     }
   }
 
+  /** How long ago the latest step should have happened. */
+  getLagSeconds(): number {
+    return this.accumulator;
+  }
+
   castRay(
     origin: { x: number; y: number; z: number },
     direction: { x: number; y: number; z: number },

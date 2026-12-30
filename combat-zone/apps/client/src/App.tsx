@@ -258,6 +258,7 @@ export function App() {
         }
         stageView={stageView}
         isPracticeRange={isPracticing && !isConnected}
+        botLevel={settings.practice.hasBots ? settings.practice.level : null}
         onReady={() => setIsArenaReady(true)}
         isReconnecting={snapshot.isReconnecting}
         players={room?.players ?? []}

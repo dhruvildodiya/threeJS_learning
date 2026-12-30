@@ -3,13 +3,17 @@ import {
   WEAPON_LIST,
   getRecoilKick,
   ShotAccuracy,
+  type WeaponDefinition,
   type WeaponId,
 } from "@combat-zone/game-config";
 import type {
   MatchState,
   MovementInput,
   OwnerWeaponStateSnapshot,
+  PlayerDamagedEvent,
+  PlayerEliminatedEvent,
   PlayerStateSnapshot,
+  ShotHitConfirmedEvent,
   WeaponFireRequest,
   WeaponShotEvent,
 } from "@combat-zone/shared";
@@ -51,6 +55,13 @@ import {
   type RemoteInterpolationDiagnostics,
 } from "../players/RemotePlayerManager";
 import { WeaponAudioManager } from "../audio/WeaponAudioManager";
+import { ArenaPaths } from "../practice/ArenaPaths";
+import {
+  BotMatch,
+  PRACTICE_PLAYER_ID,
+  type PlayerHit,
+} from "../practice/BotMatch";
+import type { BotLevel } from "../practice/botSkill";
 import { TargetEffectsManager } from "../targets/TargetEffectsManager";
 import {
   TrainingTargetManager,
@@ -62,7 +73,7 @@ import {
   type WeaponManagerSnapshot,
   type WeaponSnapshot,
 } from "../weapons/WeaponManager";
-import { WeaponShooter } from "../weapons/WeaponShooter";
+import { WeaponShooter, type PelletShotResult } from "../weapons/WeaponShooter";
 import {
   WEAPON_OBSTRUCTION_DISTANCE,
   WeaponViewModelManager,
@@ -98,6 +109,9 @@ const CAMERA_PRESETS: Record<
   top: { position: [0, 36, 0.01], target: [0, 0, 0] },
 };
 
+/** One physics step: bots are drawn between the latest two. */
+const BOT_DELAY_MS = 17;
+
 const STANDING_STILL: MovementInputState = {
   forward: 0,
   strafe: 0,
@@ -121,6 +135,11 @@ export interface GameEngineOptions {
   onWeaponSwitchRequest?: (weaponId: WeaponId) => void;
   onWeaponReloadRequest?: () => void;
   onWeaponFireRequest?: (request: WeaponFireRequest) => void;
+  /** Practice bots report what the server would in a match. */
+  onBotShot?: (event: WeaponShotEvent) => void;
+  onBotHitPlayer?: (event: PlayerDamagedEvent) => void;
+  onPlayerHitBot?: (event: ShotHitConfirmedEvent) => void;
+  onBotElimination?: (event: PlayerEliminatedEvent) => void;
   onPredictionDiagnostics?: (diagnostics: PredictionDiagnostics | null) => void;
   onRemoteDiagnostics?: (
     diagnostics: RemoteInterpolationDiagnostics | null
@@ -180,6 +199,9 @@ export class GameEngine {
   private movementSequence = 0;
   private isMultiplayerConnected = false;
   private isPracticeRange = false;
+  private botLevel: BotLevel | null = null;
+  private botMatch: BotMatch | null = null;
+  private arenaPaths: ArenaPaths | null = null;
   private gyroSettings: GyroSettings = {
     mode: "off",
     sensitivity: 1,
@@ -232,6 +254,7 @@ export class GameEngine {
         this.options.onPlayerLifecycleChange?.(snapshot);
       },
       onDeath: () => {
+        this.playerController?.getCollider().setEnabled(false);
         this.cancelWeaponHandling();
         this.weaponViewModels.setVisible(false);
         this.weaponManager.getEquippedWeapon()?.cancelReload();
@@ -244,11 +267,14 @@ export class GameEngine {
       },
       onRespawn: () => {
         if (this.spawnPoints.length > 0) {
-          const spawnIndex = Math.floor(
-            Math.random() * this.spawnPoints.length
-          );
+          const spawnIndex =
+            this.botMatch?.pickPlayerSpawn(
+              this.spawnPoints.map(({ position }) => position)
+            ) ?? Math.floor(Math.random() * this.spawnPoints.length);
           this.respawnAtIndex(spawnIndex);
         }
+        this.playerController?.getCollider().setEnabled(true);
+        this.refillWeapons();
         this.weaponViewModels.setVisible(this.cameraMode === "fps");
       },
     });
@@ -328,7 +354,6 @@ export class GameEngine {
     this.arenaMap = drawArenaMap(colliderMeshes);
 
     this.targetManager = new TrainingTargetManager(this.scene, physicsWorld);
-    this.refreshTargets();
     this.targetEffects = new TargetEffectsManager(this.scene);
 
     this.fpsCamera = new FirstPersonCamera(this.camera);
@@ -336,8 +361,8 @@ export class GameEngine {
       this.options.onPointerLockChange?.(locked);
     });
     this.playerController = new PlayerController(physicsWorld, this.fpsCamera);
-
     this.spawnPoints = this.environmentManager.getSpawnPoints();
+    this.refreshTargets();
     this.options.onSpawnPointsLoaded?.(this.spawnPoints.map((s) => s.name));
 
     if (this.spawnPoints.length > 0) {
@@ -386,18 +411,145 @@ export class GameEngine {
   }
 
   /** Warming up in an online room is offline too, but not the practice range. */
-  setPracticeRange(isPracticeRange: boolean): void {
+  setPracticeRange(isPracticeRange: boolean, botLevel: BotLevel | null): void {
+    if (botLevel !== this.botLevel) {
+      this.stopBots();
+    }
     this.isPracticeRange = isPracticeRange;
+    this.botLevel = botLevel;
     this.refreshTargets();
   }
 
-  /** Practice targets only stand in the arena on the practice range. */
+  /** The bots on the practice range, as if they were players in a match. */
+  getBots(): readonly PlayerStateSnapshot[] {
+    return this.botMatch?.getSnapshots() ?? [];
+  }
+
+  /** Targets and bots only are in the arena on the practice range. */
   private refreshTargets(): void {
-    this.targetManager?.setActive(
+    const isOnRange =
       this.isPracticeRange &&
-        !this.isMultiplayerConnected &&
-        !this.menuStage.isActive()
+      !this.isMultiplayerConnected &&
+      !this.menuStage.isActive();
+    this.targetManager?.setActive(isOnRange && !this.botLevel);
+    if (isOnRange && this.botLevel) {
+      this.startBots(this.botLevel);
+    } else {
+      this.stopBots();
+    }
+  }
+
+  private startBots(level: BotLevel): void {
+    if (this.botMatch || !this.physicsWorld || !this.playerController) {
+      return;
+    }
+    // Searches only notice that the targets are gone after a step.
+    this.physicsWorld.world.step();
+    this.arenaPaths ??= new ArenaPaths(
+      this.physicsWorld,
+      this.spawnPoints.map(({ position }) => position)
     );
+    this.combatEvents.reset();
+    this.remotePlayers.setFixedDelay(BOT_DELAY_MS);
+    this.botMatch = new BotMatch(
+      this.physicsWorld,
+      this.arenaPaths,
+      level,
+      {
+        onShot: (event) => {
+          this.handleRemoteShotEvent(event);
+          this.options.onBotShot?.(event);
+        },
+        onPlayerHit: (hit) => this.takeBotHit(hit),
+      },
+      this.playerController.getFeetPosition()
+    );
+    this.playerLifecycle.restart();
+    this.refillWeapons();
+  }
+
+  private stopBots(): void {
+    if (!this.botMatch) {
+      return;
+    }
+    this.botMatch.dispose();
+    this.botMatch = null;
+    this.remotePlayers.syncPlayers([], null);
+    this.remotePlayers.setFixedDelay(null);
+    this.playerLifecycle.restart();
+  }
+
+  /** The pause menu stops the bots: nobody gets shot while changing settings. */
+  private isFrozen(): boolean {
+    return this.botMatch !== null && !this.inputManager?.isPointerLocked();
+  }
+
+  private stepBots(deltaSeconds: number): void {
+    const player = this.playerController;
+    if (!this.botMatch || !player || this.isFrozen()) {
+      return;
+    }
+    const feet = player.getFeetPosition();
+    const isTarget =
+      this.playerLifecycle.isAlive() && !this.playerLifecycle.isProtected();
+    this.botMatch.step(
+      deltaSeconds,
+      feet,
+      isTarget
+        ? {
+            feet,
+            top: player.getTop(),
+            isCrouching: player.getIsCrouching(),
+            colliderHandle: player.getCollider().handle,
+          }
+        : null
+    );
+  }
+
+  private drawBots(): void {
+    if (this.botMatch && this.physicsWorld) {
+      this.remotePlayers.syncPlayers(
+        this.botMatch.getSnapshots(),
+        null,
+        null,
+        performance.now() - this.physicsWorld.getLagSeconds() * 1000
+      );
+    }
+  }
+
+  private takeBotHit(hit: PlayerHit): void {
+    const appliedDamage = this.playerLifecycle.applyDamage(hit.damage);
+    if (appliedDamage === 0) {
+      return;
+    }
+    const { bot, weaponId, shotSequence, isHeadshot } = hit;
+    const { x, z } = bot.getFeet();
+    this.options.onBotHitPlayer?.({
+      attackerSessionId: bot.id,
+      targetSessionId: PRACTICE_PLAYER_ID,
+      weaponId,
+      shotSequence,
+      appliedDamage,
+      remainingHealth: this.playerLifecycle.getSnapshot().currentHealth,
+      isHeadshot,
+      sourceX: x,
+      sourceZ: z,
+    });
+    if (!this.playerLifecycle.isAlive()) {
+      bot.kills++;
+      this.options.onBotElimination?.({
+        attackerSessionId: bot.id,
+        eliminatedSessionId: PRACTICE_PLAYER_ID,
+        weaponId,
+        shotSequence,
+        isHeadshot,
+      });
+    }
+  }
+
+  private refillWeapons(): void {
+    this.weaponManager.refill();
+    this.options.onWeaponChange?.(this.weaponManager.getSnapshot());
   }
 
   setCameraMode(mode: CameraMode): void {
@@ -577,7 +729,8 @@ export class GameEngine {
     localSessionId: string | null,
     serverTick: number | null = null
   ): void {
-    if (this.isDisposed) {
+    // The bots are drawn as remote players too, and come from here.
+    if (this.isDisposed || this.botMatch) {
       return;
     }
     this.localSessionId = localSessionId;
@@ -830,6 +983,9 @@ export class GameEngine {
     this.inputManager?.dispose();
     this.inputManager = null;
 
+    this.botMatch?.dispose();
+    this.botMatch = null;
+
     this.playerController?.dispose();
     this.playerController = null;
 
@@ -975,6 +1131,51 @@ export class GameEngine {
     }
   }
 
+  private updateOtherPlayers(deltaSeconds: number): void {
+    if (this.isFrozen()) {
+      return;
+    }
+    this.drawBots();
+    this.remotePlayers.update(deltaSeconds);
+  }
+
+  private hitBots(
+    botMatch: BotMatch,
+    shots: readonly PelletShotResult[],
+    weapon: WeaponDefinition
+  ): void {
+    const hits = botMatch.receiveShots(
+      shots,
+      weapon,
+      this.camera.position,
+      this.playerController?.getFeetPosition() ?? this.camera.position
+    );
+    if (hits.length === 0) {
+      return;
+    }
+    const shotSequence = this.shotSequence - 1;
+    this.options.onPlayerHitBot?.({
+      weaponId: weapon.id,
+      shotSequence,
+      hitCount: hits.length,
+      eliminated: hits.some((hit) => hit.isKill),
+      damage: hits.reduce((sum, hit) => sum + hit.damage, 0),
+      isHeadshot: hits.some((hit) => hit.isHeadshot),
+      hitPoint: hits[0].point,
+    });
+    for (const { bot, isKill, isHeadshot } of hits) {
+      if (isKill) {
+        this.options.onBotElimination?.({
+          attackerSessionId: PRACTICE_PLAYER_ID,
+          eliminatedSessionId: bot.id,
+          weaponId: weapon.id,
+          shotSequence,
+          isHeadshot,
+        });
+      }
+    }
+  }
+
   private startLoop(): void {
     this.lastFrameTimeMs = performance.now();
 
@@ -1008,7 +1209,9 @@ export class GameEngine {
         this.inputManager &&
         this.fpsCamera
       ) {
-        this.playerLifecycle.update(deltaSeconds);
+        if (!this.isFrozen()) {
+          this.playerLifecycle.update(deltaSeconds);
+        }
 
         const isAlive =
           this.playerLifecycle.isAlive() &&
@@ -1026,7 +1229,10 @@ export class GameEngine {
           this.weaponEffects.update(deltaSeconds);
           this.targetManager?.update(deltaSeconds);
           this.targetEffects?.update(deltaSeconds);
-          this.remotePlayers.update(deltaSeconds);
+          if (this.botMatch) {
+            this.physicsWorld.step(deltaSeconds, (dt) => this.stepBots(dt));
+          }
+          this.updateOtherPlayers(deltaSeconds);
           this.nightSky.update(deltaSeconds);
           this.frameRenderer.render();
           this.animationFrameId = requestAnimationFrame(tick);
@@ -1075,6 +1281,10 @@ export class GameEngine {
           const reloadFinished = this.weaponManager.update(deltaSeconds);
           const equippedBefore = this.weaponManager.getEquippedWeapon();
           if (reloadFinished) {
+            if (this.isPracticeRange && equippedBefore) {
+              // Practice should not end for lack of ammo.
+              equippedBefore.reserveAmmo = equippedBefore.definition.reserveAmmo;
+            }
             this.options.onWeaponChange?.(this.weaponManager.getSnapshot());
           } else if (
             equippedBefore?.isReloading &&
@@ -1161,6 +1371,7 @@ export class GameEngine {
         }
         if (firedWeapon) {
           this.bufferedFireUntilMs = 0;
+          this.playerLifecycle.endProtection();
           const def = firedWeapon.definition;
           this.weaponAudio.playFire(def.id);
           this.weaponSoundCues.fired(def.id);
@@ -1174,20 +1385,26 @@ export class GameEngine {
           );
 
           this.weaponViewModels.getMuzzleWorldPosition(this.muzzleOrigin);
-          let hitCount = 0;
           for (const shot of shots) {
             this.weaponEffects.spawnTracer(this.muzzleOrigin, shot.endPoint);
-            if (shot.hit) {
+            if (
+              shot.hit &&
+              !this.botMatch?.hasCollider(shot.hit.colliderHandle)
+            ) {
               this.weaponEffects.spawnImpact(shot.hit, def.id);
-              hitCount++;
             }
           }
 
-          if (!this.isMultiplayerConnected && this.targetManager && this.targetEffects) {
+          if (this.botMatch) {
+            this.hitBots(this.botMatch, shots, def);
+          } else if (!this.isMultiplayerConnected && this.targetManager && this.targetEffects) {
             const outcomes = this.targetManager.processShotHits(
               shots,
               def.damage
             );
+            if (outcomes.length > 0) {
+              this.options.onHitFeedback?.(outcomes.length);
+            }
             for (const outcome of outcomes) {
               this.targetEffects.spawnDamagePopup(
                 outcome.worldCenter,
@@ -1218,9 +1435,6 @@ export class GameEngine {
             seconds: WEAPON_CASINGS[def.id].delay,
           };
 
-          if (!this.isMultiplayerConnected && hitCount > 0) {
-            this.options.onHitFeedback?.(hitCount);
-          }
           this.options.onWeaponChange?.(this.weaponManager.getSnapshot());
         } else if (
           weaponInput.fireJustPressed &&
@@ -1256,6 +1470,7 @@ export class GameEngine {
 
         this.physicsWorld.step(deltaSeconds, (fixedDt) => {
           controller.fixedUpdate(fixedDt, inputState);
+          this.stepBots(fixedDt);
           this.shotAccuracy.step(controller.getStance(), isAiming, fixedDt);
           inputManager.consumeJump();
           // Online, idle frames are sent too: the server only moves players on input.
@@ -1335,7 +1550,7 @@ export class GameEngine {
         this.weaponEffects.update(deltaSeconds, this.handleCasingLanded);
         this.targetManager?.update(deltaSeconds);
         this.targetEffects?.update(deltaSeconds);
-        this.remotePlayers.update(deltaSeconds);
+        this.updateOtherPlayers(deltaSeconds);
 
         if (nowMs - this.lastTelemetryTimeMs >= 200) {
           this.lastTelemetryTimeMs = nowMs;

@@ -1191,6 +1191,11 @@ input:focus-visible {
   min-height: 27rem;
 }
 
+.practice-choice {
+  min-height: 0;
+  margin-bottom: 0.6rem;
+}
+
 .settings-tabs {
   display: flex;
   gap: 1.4rem;
@@ -1426,6 +1431,10 @@ input:focus-visible {
 
 .warm-up-strip strong {
   color: var(--accent);
+}
+
+.practice-score strong:first-of-type {
+  margin-right: 0.6rem;
 }
 
 .warm-up-strip span {

@@ -43,6 +43,8 @@ import {
 } from "../players/scoreboardUtils";
 import { KillAnnouncer } from "../players/killAnnouncer";
 import { estimateServerNow } from "../players/serverClock";
+import { PRACTICE_PLAYER_ID } from "../practice/BotMatch";
+import type { BotLevel } from "../practice/botSkill";
 import type { GameSettings } from "../settings";
 import { resolveMatchResultHeader } from "../players/matchResultsUtils";
 import type { TargetAimInfo } from "../targets/TrainingTargetManager";
@@ -90,6 +92,8 @@ export interface ArenaViewportProps {
   stageView: StageView | null;
   /** Puts up the targets to shoot at. */
   isPracticeRange: boolean;
+  /** Bots that shoot back instead of targets; null for the targets. */
+  botLevel: BotLevel | null;
   onReady: () => void;
   isReconnecting?: boolean;
   serverTick?: number | null;
@@ -134,6 +138,7 @@ export function ArenaViewport({
   isHudVisible,
   stageView,
   isPracticeRange,
+  botLevel,
   onReady,
   isReconnecting = false,
   serverTick = null,
@@ -224,8 +229,15 @@ export function ArenaViewport({
   matchStateRef.current = matchState;
   const uiEventTrackerRef = useRef(new CombatEventTracker());
   const fireRef = useRef(new FireTracker());
-  const localSessionIdRef = useRef(localSessionId);
-  localSessionIdRef.current = localSessionId;
+  const hasBots = isPracticeRange && botLevel !== null;
+  const hasBotsRef = useRef(hasBots);
+  hasBotsRef.current = hasBots;
+  /** Offline the player still needs an id, for the kills. */
+  const localId = hasBots ? PRACTICE_PLAYER_ID : localSessionId;
+  const localSessionIdRef = useRef(localId);
+  localSessionIdRef.current = localId;
+  const [practiceScore, setPracticeScore] = useState({ kills: 0, deaths: 0 });
+  const isLocalAliveRef = useRef(false);
   const localPlayerRef = useRef(localPlayer);
   localPlayerRef.current = localPlayer;
   const [envStatus, setEnvStatus] = useState<EnvironmentStatus>({
@@ -233,6 +245,121 @@ export function ArenaViewport({
     modelUrl: DEFAULT_ARENA_MODEL_URL,
     message: `Loading ${DEFAULT_ARENA_MODEL_URL}...`,
   });
+
+  const isFightOn = () =>
+    hasBotsRef.current || matchStateRef.current === "IN_PROGRESS";
+  /** The same for a match and for the bots; only the sender differs. */
+  const combatHandlers = {
+    shot: (event: WeaponShotEvent) => {
+      if (isFightOn()) {
+        const pose = isLocalAliveRef.current
+          ? (engineRef.current?.getViewPose() ?? null)
+          : null;
+        fireRef.current.recordShot(event, pose, performance.now());
+      }
+    },
+    damage: (event: PlayerDamagedEvent) => {
+      if (!isFightOn()) {
+        return;
+      }
+      const lp = localPlayerRef.current;
+      const isLocalAlive = lp ? lp.isAlive : true;
+      if (!uiEventTrackerRef.current.shouldProcessDamage(event, isLocalAlive)) {
+        return;
+      }
+      setDamageFlashActive(true);
+      engineRef.current?.playHurt();
+      fireRef.current.recordDamage(event, performance.now());
+      if (damageTimerRef.current !== null) {
+        window.clearTimeout(damageTimerRef.current);
+      }
+      damageTimerRef.current = window.setTimeout(() => {
+        setDamageFlashActive(false);
+        damageTimerRef.current = null;
+      }, 220);
+    },
+    hitConfirm: (event: ShotHitConfirmedEvent) => {
+      if (!isFightOn()) {
+        return;
+      }
+      if (!uiEventTrackerRef.current.shouldProcessHitConfirm(event)) {
+        return;
+      }
+      engineRef.current?.playHitConfirm(
+        event.isHeadshot ?? false,
+        event.eliminated,
+        event.hitPoint
+      );
+      const { damage } = event;
+      if (damage) {
+        // Rapid hits add up into one growing number.
+        setHitDamage((prev) => ({
+          id: event.shotSequence,
+          amount: (prev?.amount ?? 0) + damage,
+          isHeadshot: event.isHeadshot ?? false,
+        }));
+      }
+      if (event.eliminated) {
+        setKillMarkerActive(true);
+        if (killTimerRef.current !== null) {
+          window.clearTimeout(killTimerRef.current);
+        }
+        killTimerRef.current = window.setTimeout(() => {
+          setKillMarkerActive(false);
+          killTimerRef.current = null;
+        }, 220);
+      } else {
+        setHitMarkerActive(true);
+        if (hitTimerRef.current !== null) {
+          window.clearTimeout(hitTimerRef.current);
+        }
+        hitTimerRef.current = window.setTimeout(() => {
+          setHitMarkerActive(false);
+          hitTimerRef.current = null;
+        }, 120);
+      }
+    },
+    elimination: (event: PlayerEliminatedEvent) => {
+      if (!isFightOn()) {
+        return;
+      }
+      const nowMs = Date.now();
+      setKillFeed((prev) => addKillFeedEntry(prev, event, nowMs));
+      const fighters = hasBotsRef.current
+        ? (engineRef.current?.getBots() ?? [])
+        : playersRef.current;
+      const nameOf = (sessionId: string) =>
+        fighters.find((p) => p.sessionId === sessionId)?.name ||
+        formatPlayerName(sessionId);
+      if (event.attackerSessionId === localSessionIdRef.current) {
+        setPracticeScore((prev) => ({ ...prev, kills: prev.kills + 1 }));
+        setAnnouncement({
+          id: nowMs,
+          title: announcerRef.current.registerKill(nowMs),
+          detail: `${event.isHeadshot ? "Headshot" : "Eliminated"}: ${nameOf(event.eliminatedSessionId)}`,
+        });
+      }
+      if (event.eliminatedSessionId === localSessionIdRef.current) {
+        announcerRef.current.registerDeath();
+        setPracticeScore((prev) => ({ ...prev, deaths: prev.deaths + 1 }));
+        const attacker = fighters.find(
+          (p) => p.sessionId === event.attackerSessionId
+        );
+        setKiller({
+          name: nameOf(event.attackerSessionId),
+          weaponId: event.weaponId,
+          isHeadshot: event.isHeadshot ?? false,
+          health: attacker?.isAlive ? Math.ceil(attacker.health) : null,
+        });
+        const delay =
+          event.respawnDelaySeconds ?? GAME_CONFIG.respawnDelaySeconds;
+        setRespawnDelay(delay);
+        setMpRespawnRemaining(delay);
+      }
+    },
+  };
+  const combatHandlersRef = useRef(combatHandlers);
+  combatHandlersRef.current = combatHandlers;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -269,6 +396,10 @@ export function ArenaViewport({
       onWeaponFireRequest: (request) => {
         onWeaponFireRequestRef.current?.(request);
       },
+      onBotShot: (event) => combatHandlersRef.current.shot(event),
+      onBotHitPlayer: (event) => combatHandlersRef.current.damage(event),
+      onPlayerHitBot: (event) => combatHandlersRef.current.hitConfirm(event),
+      onBotElimination: (event) => combatHandlersRef.current.elimination(event),
       onHitFeedback: () => {
         setHitMarkerActive(true);
         if (hitTimerRef.current !== null) {
@@ -316,8 +447,8 @@ export function ArenaViewport({
   }, [stageView]);
 
   useEffect(() => {
-    engineRef.current?.setPracticeRange(isPracticeRange);
-  }, [isPracticeRange]);
+    engineRef.current?.setPracticeRange(isPracticeRange, botLevel);
+  }, [isPracticeRange, botLevel]);
 
   useEffect(() => {
     if (envStatus.source !== "loading") {
@@ -486,132 +617,35 @@ export function ArenaViewport({
     );
   }, [ownerWeaponState, isMultiplayerConnected]);
 
-  useEffect(() => {
-    if (!registerShotEventHandler) {
-      return;
-    }
-    return registerShotEventHandler((event) => {
-      engineRef.current?.handleRemoteShotEvent(event);
-      if (matchStateRef.current === "IN_PROGRESS") {
-        const pose = localPlayerRef.current?.isAlive
-          ? (engineRef.current?.getViewPose() ?? null)
-          : null;
-        fireRef.current.recordShot(event, pose, performance.now());
-      }
-    });
-  }, [registerShotEventHandler]);
-
-  useEffect(() => {
-    if (!registerDamageEventHandler) {
-      return;
-    }
-    return registerDamageEventHandler((event) => {
-      if (matchStateRef.current !== "IN_PROGRESS") {
-        return;
-      }
-      const lp = localPlayerRef.current;
-      const isLocalAlive = lp ? lp.isAlive : true;
-      if (!uiEventTrackerRef.current.shouldProcessDamage(event, isLocalAlive)) {
-        return;
-      }
-      setDamageFlashActive(true);
-      engineRef.current?.playHurt();
-      fireRef.current.recordDamage(event, performance.now());
-      if (damageTimerRef.current !== null) {
-        window.clearTimeout(damageTimerRef.current);
-      }
-      damageTimerRef.current = window.setTimeout(() => {
-        setDamageFlashActive(false);
-        damageTimerRef.current = null;
-      }, 220);
-    });
-  }, [registerDamageEventHandler]);
-
-  useEffect(() => {
-    if (!registerHitConfirmEventHandler) {
-      return;
-    }
-    return registerHitConfirmEventHandler((event) => {
-      if (matchStateRef.current !== "IN_PROGRESS") {
-        return;
-      }
-      if (!uiEventTrackerRef.current.shouldProcessHitConfirm(event)) {
-        return;
-      }
-      engineRef.current?.playHitConfirm(
-        event.isHeadshot ?? false,
-        event.eliminated,
-        event.hitPoint
-      );
-      const { damage } = event;
-      if (damage) {
-        // Rapid hits add up into one growing number.
-        setHitDamage((prev) => ({
-          id: event.shotSequence,
-          amount: (prev?.amount ?? 0) + damage,
-          isHeadshot: event.isHeadshot ?? false,
-        }));
-      }
-      if (event.eliminated) {
-        setKillMarkerActive(true);
-        if (killTimerRef.current !== null) {
-          window.clearTimeout(killTimerRef.current);
-        }
-        killTimerRef.current = window.setTimeout(() => {
-          setKillMarkerActive(false);
-          killTimerRef.current = null;
-        }, 220);
-      } else {
-        setHitMarkerActive(true);
-        if (hitTimerRef.current !== null) {
-          window.clearTimeout(hitTimerRef.current);
-        }
-        hitTimerRef.current = window.setTimeout(() => {
-          setHitMarkerActive(false);
-          hitTimerRef.current = null;
-        }, 120);
-      }
-    });
-  }, [registerHitConfirmEventHandler]);
-
-  useEffect(() => {
-    if (!registerEliminationEventHandler) {
-      return;
-    }
-    return registerEliminationEventHandler((event) => {
-      if (matchStateRef.current !== "IN_PROGRESS") {
-        return;
-      }
-      const nowMs = Date.now();
-      setKillFeed((prev) => addKillFeedEntry(prev, event, nowMs));
-      const nameOf = (sessionId: string) =>
-        playersRef.current.find((p) => p.sessionId === sessionId)?.name ||
-        formatPlayerName(sessionId);
-      if (event.attackerSessionId === localSessionIdRef.current) {
-        setAnnouncement({
-          id: nowMs,
-          title: announcerRef.current.registerKill(nowMs),
-          detail: `${event.isHeadshot ? "Headshot" : "Eliminated"}: ${nameOf(event.eliminatedSessionId)}`,
-        });
-      }
-      if (event.eliminatedSessionId === localSessionIdRef.current) {
-        announcerRef.current.registerDeath();
-        const attacker = playersRef.current.find(
-          (p) => p.sessionId === event.attackerSessionId
-        );
-        setKiller({
-          name: nameOf(event.attackerSessionId),
-          weaponId: event.weaponId,
-          isHeadshot: event.isHeadshot ?? false,
-          health: attacker?.isAlive ? Math.ceil(attacker.health) : null,
-        });
-        const delay =
-          event.respawnDelaySeconds ?? GAME_CONFIG.respawnDelaySeconds;
-        setRespawnDelay(delay);
-        setMpRespawnRemaining(delay);
-      }
-    });
-  }, [registerEliminationEventHandler]);
+  useEffect(
+    () =>
+      registerShotEventHandler?.((event) => {
+        engineRef.current?.handleRemoteShotEvent(event);
+        combatHandlersRef.current.shot(event);
+      }),
+    [registerShotEventHandler]
+  );
+  useEffect(
+    () =>
+      registerDamageEventHandler?.((event) =>
+        combatHandlersRef.current.damage(event)
+      ),
+    [registerDamageEventHandler]
+  );
+  useEffect(
+    () =>
+      registerHitConfirmEventHandler?.((event) =>
+        combatHandlersRef.current.hitConfirm(event)
+      ),
+    [registerHitConfirmEventHandler]
+  );
+  useEffect(
+    () =>
+      registerEliminationEventHandler?.((event) =>
+        combatHandlersRef.current.elimination(event)
+      ),
+    [registerEliminationEventHandler]
+  );
 
   useEffect(() => {
     if (killFeed.length === 0) {
@@ -632,6 +666,9 @@ export function ArenaViewport({
       setHitMarkerActive(false);
       setKillMarkerActive(false);
       setMpRespawnRemaining(0);
+      setAnnouncement(null);
+      setPracticeScore({ kills: 0, deaths: 0 });
+      announcerRef.current.reset();
       uiEventTrackerRef.current.reset();
       return;
     }
@@ -686,7 +723,7 @@ export function ArenaViewport({
       window.removeEventListener("mouseup", handleUp);
       window.removeEventListener("blur", handleBlur);
     };
-  }, [isMultiplayerConnected, isShowingResults, scoreboardKey]);
+  }, [isMultiplayerConnected, hasBots, botLevel, isShowingResults, scoreboardKey]);
 
   useEffect(() => {
     if (!registerRespawnEventHandler) {
@@ -728,9 +765,13 @@ export function ArenaViewport({
   };
 
   const nameOf = (sessionId: string): string =>
-    players.find((p) => p.sessionId === sessionId)?.name ||
-    formatPlayerName(sessionId);
+    sessionId === PRACTICE_PLAYER_ID
+      ? settings.name || "You"
+      : (hasBots ? (engineRef.current?.getBots() ?? []) : players).find(
+          (p) => p.sessionId === sessionId
+        )?.name || formatPlayerName(sessionId);
   const isInMatch = isMultiplayerConnected && matchState === "IN_PROGRESS";
+  const isFighting = isInMatch || hasBots;
   const health = isMultiplayerConnected
     ? (localPlayer?.health ?? 0)
     : (lifecycle?.currentHealth ?? 0);
@@ -748,6 +789,8 @@ export function ArenaViewport({
   const isLocalAlive = isMultiplayerConnected
     ? (localPlayer?.isAlive ?? false)
     : lifecycle?.state === "ALIVE";
+
+  isLocalAliveRef.current = isLocalAlive;
 
   const isPlaying =
     isHudVisible && isLocalAlive && !isShowingResults && cameraMode === "fps";
@@ -792,15 +835,24 @@ export function ArenaViewport({
         </div>
       )}
 
-      {isInMatch && announcement && (
+      {isFighting && announcement && (
         <div key={announcement.id} className="kill-callout" role="status">
           {announcement.title && <strong>{announcement.title}</strong>}
           <span>{announcement.detail}</span>
         </div>
       )}
 
-      {isInMatch && localPlayer?.isSpawnProtected && (
+      {(isInMatch
+        ? localPlayer?.isSpawnProtected
+        : hasBots && isPlaying && lifecycle?.isProtected) && (
         <div className="status-chip">Spawn protected</div>
+      )}
+
+      {hasBots && isHudVisible && (
+        <p className="warm-up-strip practice-score" role="status">
+          Kills <strong>{practiceScore.kills}</strong>
+          Deaths <strong>{practiceScore.deaths}</strong>
+        </p>
       )}
 
       {isReconnecting && (
@@ -843,10 +895,10 @@ export function ArenaViewport({
         </p>
       )}
 
-      {isMultiplayerConnected && !isShowingResults && killFeed.length > 0 && (
+      {(isMultiplayerConnected || hasBots) && !isShowingResults && killFeed.length > 0 && (
         <KillFeed
           entries={killFeed}
-          localSessionId={localSessionId}
+          localSessionId={localId}
           nameOf={nameOf}
         />
       )}
@@ -867,7 +919,7 @@ export function ArenaViewport({
         />
       )}
 
-      {isPlaying && isInMatch && (
+      {isPlaying && isFighting && (
         <FireMarks getPose={getPose} fire={fireRef.current} />
       )}
 
@@ -898,7 +950,7 @@ export function ArenaViewport({
         lifecycle &&
         lifecycle.state !== "ALIVE" && (
           <DeathScreen
-            killer={null}
+            killer={hasBots ? killer : null}
             respawnSeconds={lifecycle.respawnRemainingSeconds}
             respawnDelay={GAME_CONFIG.respawnDelaySeconds}
           />

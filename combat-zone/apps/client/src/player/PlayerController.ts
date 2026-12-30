@@ -14,8 +14,8 @@ export const PLAYER_JUMP_VELOCITY = MOVEMENT_CONFIG.jumpImpulse;
 const CAPSULE_RADIUS = MOVEMENT_CONFIG.capsuleRadius;
 const STAND_HALF_HEIGHT = MOVEMENT_CONFIG.standHalfHeight;
 const CROUCH_HALF_HEIGHT = MOVEMENT_CONFIG.crouchHalfHeight;
-const STAND_EYE_HEIGHT = 1.62;
-const CROUCH_EYE_HEIGHT = 1.08;
+export const STAND_EYE_HEIGHT = 1.62;
+export const CROUCH_EYE_HEIGHT = 1.08;
 const MAX_FALL_SPEED = -30.0;
 const GROUND_STICK_VELOCITY = -0.5;
 const VISUAL_CORRECTION_SMOOTH_SPEED = 22.0;
@@ -66,9 +66,18 @@ interface StepParams {
   readonly jump: boolean;
 }
 
+/** What a player needs from their camera; bots have none and bring a stand-in. */
+export type PlayerView = Pick<
+  FirstPersonCamera,
+  | "getOrientation"
+  | "setOrientation"
+  | "setOrientationFromQuaternion"
+  | "updatePosition"
+>;
+
 export class PlayerController {
   private readonly physicsWorld: PhysicsWorld;
-  private readonly fpsCamera: FirstPersonCamera;
+  private readonly fpsCamera: PlayerView;
   private readonly rigidBody: RAPIER.RigidBody;
   private readonly collider: RAPIER.Collider;
   private readonly characterController: RAPIER.KinematicCharacterController;
@@ -87,7 +96,7 @@ export class PlayerController {
   private readonly visualCorrectionOffset = new THREE.Vector3();
   private readonly smoothedFeetPosition = new THREE.Vector3();
 
-  constructor(physicsWorld: PhysicsWorld, fpsCamera: FirstPersonCamera) {
+  constructor(physicsWorld: PhysicsWorld, fpsCamera: PlayerView) {
     this.physicsWorld = physicsWorld;
     this.fpsCamera = fpsCamera;
 
@@ -325,6 +334,13 @@ export class PlayerController {
 
   getCollider(): RAPIER.Collider {
     return this.collider;
+  }
+
+  /** Top of the head. */
+  getTop(): number {
+    return (
+      this.rigidBody.translation().y + this.currentHalfHeight + CAPSULE_RADIUS
+    );
   }
 
   getIsCrouching(): boolean {

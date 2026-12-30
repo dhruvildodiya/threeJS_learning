@@ -1,9 +1,10 @@
 import { CHARACTER_COUNT, PLAYER_NAME_MAX_LENGTH } from "@combat-zone/shared";
 import { GAME_CONFIG } from "@combat-zone/game-config";
 import { useEffect, useState } from "react";
+import { PracticeChoice } from "./PracticeChoice";
 import { SettingsPanel, type SettingsProps } from "./SettingsPanel";
 
-type Page = "home" | "friends" | "settings";
+type Page = "home" | "friends" | "practice" | "settings";
 
 export interface TitleScreenProps extends SettingsProps {
   readonly isConnecting: boolean;
@@ -105,7 +106,7 @@ export function TitleScreen({
               <button type="button" onClick={() => setPage("friends")}>
                 Play with friends
               </button>
-              <button type="button" onClick={onPractice}>
+              <button type="button" onClick={() => setPage("practice")}>
                 Practice range
               </button>
               <button type="button" onClick={() => setPage("settings")}>
@@ -153,6 +154,17 @@ export function TitleScreen({
                 Join
               </button>
             </form>
+            {back}
+          </>
+        )}
+
+        {page === "practice" && (
+          <>
+            <h2>Practice range</h2>
+            <PracticeChoice settings={settings} onChange={onChange} />
+            <button type="button" className="menu-primary" onClick={onPractice}>
+              Start shooting
+            </button>
             {back}
           </>
         )}

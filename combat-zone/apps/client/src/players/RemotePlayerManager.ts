@@ -53,6 +53,7 @@ export class RemotePlayerManager {
   private latestRemotePlayers: readonly PlayerStateSnapshot[] = [];
   private latestLocalSessionId: string | null = null;
   private nextColorIndex = 0;
+  private fixedDelayMs: number | null = null;
   private isDisposed = false;
 
   constructor(
@@ -68,6 +69,11 @@ export class RemotePlayerManager {
 
   setFootstepListener(listener: FootstepListener): void {
     this.onFootstep = listener;
+  }
+
+  /** For players without a connection to wait for. Null returns to normal. */
+  setFixedDelay(delayMs: number | null): void {
+    this.fixedDelayMs = delayMs;
   }
 
   /** Server tick of the enemies currently drawn on screen. */
@@ -145,7 +151,8 @@ export class RemotePlayerManager {
   syncPlayers(
     remotePlayers: readonly PlayerStateSnapshot[],
     localSessionId: string | null,
-    serverTick: number | null = null
+    serverTick: number | null = null,
+    nowMs: number = performance.now()
   ): void {
     if (this.isDisposed) {
       return;
@@ -158,7 +165,6 @@ export class RemotePlayerManager {
       return;
     }
 
-    const nowMs = performance.now();
     if (serverTick !== null) {
       this.viewClock.push(serverTick, nowMs);
       this.interpolationDelay.push(serverTick, nowMs);
@@ -207,7 +213,7 @@ export class RemotePlayerManager {
     }
     const nowMs = performance.now();
     this.interpolationDelay.update(deltaSeconds);
-    const delayMs = this.interpolationDelay.currentMs;
+    const delayMs = this.fixedDelayMs ?? this.interpolationDelay.currentMs;
     this.viewClock.setDelay(delayMs);
     for (const player of this.players.values()) {
       player.setInterpolationDelay(delayMs);

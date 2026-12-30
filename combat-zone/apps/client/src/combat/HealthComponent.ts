@@ -48,6 +48,12 @@ export class HealthComponent {
     };
   }
 
+  heal(amount: number): void {
+    if (!this.isDead()) {
+      this.currentHealth = Math.min(this.maxHealth, this.currentHealth + amount);
+    }
+  }
+
   reset(): void {
     this.currentHealth = this.maxHealth;
   }

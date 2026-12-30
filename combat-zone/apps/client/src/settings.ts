@@ -1,6 +1,7 @@
 import { CHARACTER_COUNT, sanitizePlayerName } from "@combat-zone/shared";
 import { parseBindings, type KeyBindings } from "./player/keyBindings";
 import { isTouchDevice } from "./touch";
+import { BOT_LEVELS, type BotLevel } from "./practice/botSkill";
 import { parseTouchLayout, type TouchLayout } from "./touchLayout";
 
 export type GraphicsQuality = "low" | "high";
@@ -32,6 +33,12 @@ export interface GyroSettings {
   readonly isInverted: boolean;
 }
 
+/** What stands on the practice range. */
+export interface PracticeSettings {
+  readonly hasBots: boolean;
+  readonly level: BotLevel;
+}
+
 export interface GameSettings {
   readonly name: string;
   readonly characterId: number;
@@ -49,6 +56,7 @@ export interface GameSettings {
   readonly bindings: KeyBindings;
   readonly touchLayout: TouchLayout;
   readonly gyro: GyroSettings;
+  readonly practice: PracticeSettings;
 }
 
 export const SETTING_RANGES = {
@@ -76,6 +84,7 @@ function inRange(
 export function parseSettings(raw: Record<string, unknown>): GameSettings {
   const crosshair = (raw.crosshair ?? {}) as Partial<CrosshairSettings>;
   const gyro = (raw.gyro ?? {}) as Partial<GyroSettings>;
+  const practice = (raw.practice ?? {}) as Partial<PracticeSettings>;
   return {
     name: sanitizePlayerName(raw.name),
     characterId: Math.round(
@@ -111,6 +120,10 @@ export function parseSettings(raw: Record<string, unknown>): GameSettings {
         1.5
       ),
       isInverted: gyro.isInverted === true,
+    },
+    practice: {
+      hasBots: practice.hasBots === true,
+      level: BOT_LEVELS.find((level) => level === practice.level) ?? "easy",
     },
   };
 }

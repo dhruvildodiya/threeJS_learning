@@ -1,4 +1,4 @@
-import { GAME_CONFIG } from "@combat-zone/game-config";
+import { COMBAT_CONFIG, GAME_CONFIG } from "@combat-zone/game-config";
 import { HealthComponent } from "../combat/HealthComponent";
 
 export type PlayerCombatState = "ALIVE" | "DEAD" | "RESPAWNING";
@@ -8,6 +8,7 @@ export interface PlayerLifecycleSnapshot {
   readonly currentHealth: number;
   readonly maxHealth: number;
   readonly respawnRemainingSeconds: number;
+  readonly isProtected: boolean;
 }
 
 export interface PlayerLifecycleCallbacks {
@@ -23,6 +24,9 @@ export class PlayerLifecycle {
 
   private state: PlayerCombatState = "ALIVE";
   private respawnRemainingSeconds = 0;
+  private protectedSeconds = 0;
+  private secondsSinceDamage = 0;
+  private healCarry = 0;
   private isDisposed = false;
 
   constructor(
@@ -43,15 +47,47 @@ export class PlayerLifecycle {
     return this.state === "ALIVE";
   }
 
-  applyDamage(amount: number): boolean {
-    if (this.isDisposed || this.state !== "ALIVE" || amount <= 0) {
-      return false;
+  isProtected(): boolean {
+    return this.protectedSeconds > 0;
+  }
+
+  /** Protection ends the moment a player attacks. */
+  endProtection(): void {
+    if (this.protectedSeconds > 0) {
+      this.protectedSeconds = 0;
+      this.emitSnapshot();
+    }
+  }
+
+  /** A fresh start, also for someone waiting to respawn. */
+  restart(): void {
+    if (this.state === "DEAD") {
+      this.respawnRemainingSeconds = 0;
+      this.update(0);
+      return;
+    }
+    this.health.reset();
+    this.protectedSeconds = COMBAT_CONFIG.spawnProtectionSeconds;
+    this.emitSnapshot();
+  }
+
+  /** Returns how much health it cost. */
+  applyDamage(amount: number): number {
+    if (
+      this.isDisposed ||
+      this.state !== "ALIVE" ||
+      this.isProtected() ||
+      amount <= 0
+    ) {
+      return 0;
     }
 
     const result = this.health.applyDamage(amount);
     if (result.applied <= 0) {
-      return false;
+      return 0;
     }
+    this.secondsSinceDamage = 0;
+    this.healCarry = 0;
 
     if (result.destroyed) {
       this.state = "DEAD";
@@ -60,11 +96,15 @@ export class PlayerLifecycle {
     }
 
     this.emitSnapshot();
-    return true;
+    return result.applied;
   }
 
   update(deltaSeconds: number): void {
-    if (this.isDisposed || this.state !== "DEAD") {
+    if (this.isDisposed) {
+      return;
+    }
+    if (this.state === "ALIVE") {
+      this.recover(Math.max(0, deltaSeconds));
       return;
     }
 
@@ -85,6 +125,7 @@ export class PlayerLifecycle {
     this.callbacks.onRespawn?.();
     this.state = "ALIVE";
     this.respawnRemainingSeconds = 0;
+    this.protectedSeconds = COMBAT_CONFIG.spawnProtectionSeconds;
     this.emitSnapshot();
   }
 
@@ -94,11 +135,36 @@ export class PlayerLifecycle {
       currentHealth: this.health.getCurrentHealth(),
       maxHealth: this.health.maxHealth,
       respawnRemainingSeconds: this.respawnRemainingSeconds,
+      isProtected: this.isProtected(),
     };
   }
 
   dispose(): void {
     this.isDisposed = true;
+  }
+
+  /** The same rules as in a match: protected at first, healing out of a fight. */
+  private recover(deltaSeconds: number): void {
+    if (this.protectedSeconds > 0) {
+      this.protectedSeconds = Math.max(0, this.protectedSeconds - deltaSeconds);
+      if (this.protectedSeconds === 0) {
+        this.emitSnapshot();
+      }
+    }
+    if (this.health.getHealthRatio() >= 1) {
+      return;
+    }
+    this.secondsSinceDamage += deltaSeconds;
+    if (this.secondsSinceDamage < COMBAT_CONFIG.regenDelaySeconds) {
+      return;
+    }
+    this.healCarry += COMBAT_CONFIG.regenPerSecond * deltaSeconds;
+    const whole = Math.floor(this.healCarry);
+    if (whole > 0) {
+      this.healCarry -= whole;
+      this.health.heal(whole);
+      this.emitSnapshot();
+    }
   }
 
   private emitSnapshot(): void {
