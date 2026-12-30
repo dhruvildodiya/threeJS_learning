@@ -203,6 +203,8 @@ export class ServerPlayerPhysics {
       { x: pos.x, y: pos.y + deltaHalf, z: pos.z },
       true
     );
+    // Moving starts from the collider: left behind, it would drop the player.
+    this.syncColliders();
     body.halfHeight = targetHalfHeight;
   }
 }

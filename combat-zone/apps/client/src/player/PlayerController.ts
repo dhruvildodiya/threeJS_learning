@@ -120,7 +120,7 @@ export class PlayerController {
       return;
     }
 
-    this.setCapsuleHalfHeight(STAND_HALF_HEIGHT, true);
+    this.setCapsuleHalfHeight(STAND_HALF_HEIGHT);
     this.isCrouching = false;
     this.currentEyeHeight = STAND_EYE_HEIGHT;
     this.verticalVelocity = 0;
@@ -211,7 +211,7 @@ export class PlayerController {
     if (this.isDisposed) {
       return;
     }
-    this.setCapsuleHalfHeight(state.halfHeight, true);
+    this.setCapsuleHalfHeight(state.halfHeight);
     const centerY = state.feetY + this.currentHalfHeight + CAPSULE_RADIUS;
     const center = { x: state.feetX, y: centerY, z: state.feetZ };
     this.rigidBody.setTranslation(center, true);
@@ -233,7 +233,7 @@ export class PlayerController {
     const targetHalfHeight = state.isCrouching
       ? CROUCH_HALF_HEIGHT
       : STAND_HALF_HEIGHT;
-    this.setCapsuleHalfHeight(targetHalfHeight, true);
+    this.setCapsuleHalfHeight(targetHalfHeight);
 
     const centerY =
       state.positionY + this.currentHalfHeight + CAPSULE_RADIUS;
@@ -373,7 +373,7 @@ export class PlayerController {
     params: StepParams,
     immediateAdvance: boolean
   ): void {
-    this.updateCrouchState(params.crouch, immediateAdvance);
+    this.updateCrouchState(params.crouch);
 
     const fwdX = -Math.sin(params.yaw);
     const fwdZ = -Math.cos(params.yaw);
@@ -448,19 +448,16 @@ export class PlayerController {
     this.isGrounded = this.characterController.computedGrounded();
   }
 
-  private updateCrouchState(
-    wantsCrouch: boolean,
-    propagateImmediately: boolean
-  ): void {
+  private updateCrouchState(wantsCrouch: boolean): void {
     if (wantsCrouch && !this.isCrouching) {
       this.isCrouching = true;
-      this.setCapsuleHalfHeight(CROUCH_HALF_HEIGHT, propagateImmediately);
+      this.setCapsuleHalfHeight(CROUCH_HALF_HEIGHT);
       return;
     }
 
     if (!wantsCrouch && this.isCrouching && this.canStandUp()) {
       this.isCrouching = false;
-      this.setCapsuleHalfHeight(STAND_HALF_HEIGHT, propagateImmediately);
+      this.setCapsuleHalfHeight(STAND_HALF_HEIGHT);
     }
   }
 
@@ -489,10 +486,7 @@ export class PlayerController {
     return hit === null;
   }
 
-  private setCapsuleHalfHeight(
-    targetHalfHeight: number,
-    propagateImmediately: boolean
-  ): void {
+  private setCapsuleHalfHeight(targetHalfHeight: number): void {
     if (this.currentHalfHeight === targetHalfHeight) {
       return;
     }
@@ -502,9 +496,8 @@ export class PlayerController {
     const adjusted = { x: pos.x, y: pos.y + deltaHalf, z: pos.z };
     this.rigidBody.setTranslation(adjusted, true);
     this.rigidBody.setNextKinematicTranslation(adjusted);
-    if (propagateImmediately) {
-      this.physicsWorld.world.propagateModifiedBodyPositionsToColliders();
-    }
+    // Moving starts from the collider: left behind, it would drop the player.
+    this.physicsWorld.world.propagateModifiedBodyPositionsToColliders();
     this.currentHalfHeight = targetHalfHeight;
   }
 }
