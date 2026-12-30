@@ -214,10 +214,13 @@ export function App() {
     !isPointerLocked &&
     ((isMatchOn && hasEnteredMatch) || (isPracticing && !isConnected));
 
-  const enterGame = () => {
+  const fillScreen = () => {
     if (isTouch) {
       fillPhoneScreen();
     }
+  };
+  const enterGame = () => {
+    fillScreen();
     engineApiRef.current?.requestPointerLock();
   };
   // Only a mouse needs a click before the browser hands over control.
@@ -228,6 +231,14 @@ export function App() {
       engineApiRef.current?.requestPointerLock();
     }
   }, [canJustStart]);
+  // A match can start without a tap, and only a tap may fill the screen.
+  useEffect(() => {
+    if (!isTouch || !isMatchOn) {
+      return;
+    }
+    window.addEventListener("pointerup", fillPhoneScreen, { once: true });
+    return () => window.removeEventListener("pointerup", fillPhoneScreen);
+  }, [isTouch, isMatchOn]);
   const leaveRoom = () => void client.disconnect();
   const startOnline = (connect: (player: PlayerProfile) => Promise<void>) => {
     setIsPracticing(false);
@@ -304,13 +315,15 @@ export function App() {
           isConnecting={snapshot.status === "connecting"}
           error={snapshot.error}
           invitedTo={invitedTo}
-          onQuickPlay={() =>
-            startOnline((player) => client.joinOrCreate(player))
-          }
+          onQuickPlay={() => {
+            fillScreen();
+            startOnline((player) => client.joinOrCreate(player));
+          }}
           onCreateRoom={() =>
             startOnline((player) => client.createPrivateRoom(player))
           }
           onJoinRoom={(code) => {
+            fillScreen();
             startOnline((player) => client.joinByCode(code, player));
           }}
           onPractice={() => {

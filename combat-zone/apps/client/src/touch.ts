@@ -17,23 +17,29 @@ export function useIsTouch(): boolean {
   return useSyncExternalStore(subscribe, isTouchDevice);
 }
 
-let hasTriedFullscreen = false;
+let isFullscreenDeclined = false;
+
+/** Turning fullscreen off in the settings keeps it off until turned on again. */
+export function setFullscreenDeclined(isDeclined: boolean): void {
+  isFullscreenDeclined = isDeclined;
+}
 
 /**
  * Hides the browser bars and turns the picture sideways, where the browser
- * allows it (not on iPhones). Only once, so leaving fullscreen is respected.
- * Must be called from a tap.
+ * allows it (not on iPhones). Phones drop out of fullscreen for calls, other
+ * apps and swipes, so every start of play asks again. Must be called from a tap.
  */
 export function fillPhoneScreen(): void {
-  if (hasTriedFullscreen || !document.fullscreenEnabled) {
+  if (isFullscreenDeclined || !document.fullscreenEnabled) {
     return;
   }
-  hasTriedFullscreen = true;
   const orientation = screen.orientation as ScreenOrientation & {
     lock?: (orientation: "landscape") => Promise<void>;
   };
-  document.documentElement
-    .requestFullscreen()
+  const filled = document.fullscreenElement
+    ? Promise.resolve()
+    : document.documentElement.requestFullscreen();
+  filled
     .then(() => orientation.lock?.("landscape"))
     .catch(() => undefined);
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { fillPhoneScreen, isTouchDevice, setFullscreenDeclined } from "../../touch";
 
 /** Chromium only: lets a page in fullscreen receive Esc itself. */
 interface KeyboardLock {
@@ -14,6 +15,13 @@ function keyboardLock(): KeyboardLock | undefined {
 }
 
 export function toggleFullscreen(): void {
+  if (isTouchDevice()) {
+    setFullscreenDeclined(document.fullscreenElement !== null);
+    if (!document.fullscreenElement) {
+      fillPhoneScreen();
+      return;
+    }
+  }
   const change = document.fullscreenElement
     ? document.exitFullscreen()
     : document.documentElement.requestFullscreen();
