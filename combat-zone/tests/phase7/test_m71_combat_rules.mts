@@ -38,7 +38,7 @@ function makePlayer(id: string): PlayerState {
   hits.registerPlayer("shooter", at("shooter", 0, 0).collider.handle);
   const target = at("target", 0, -10);
   hits.registerPlayer("target", target.collider.handle);
-  world.step();
+  world.world.step();
 
   const y = target.rigidBody.translation().y;
   for (let tick = 0; tick <= 60; tick++) {

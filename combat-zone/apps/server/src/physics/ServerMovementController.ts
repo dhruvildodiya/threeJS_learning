@@ -208,8 +208,6 @@ export class ServerMovementController {
       }
     }
 
-    this.physicsWorld.step();
-
     for (const [sessionId, playerState] of players.entries()) {
       const body = this.playerPhysics.getPlayer(sessionId);
       const motion = this.motionStates.get(sessionId);

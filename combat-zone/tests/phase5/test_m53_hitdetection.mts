@@ -42,7 +42,7 @@ for (const p of [shooter, targetA, targetB, behindWall]) {
   });
   hitDetection.registerPlayer(p.sessionId, body.collider.handle);
 }
-world.step();
+world.world.step();
 
 const centerRng = () => 0; // deterministic center ray
 

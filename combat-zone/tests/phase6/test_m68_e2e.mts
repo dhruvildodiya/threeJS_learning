@@ -9,7 +9,6 @@ import {
 } from "../../packages/shared/dist/index.js";
 import { MatchManager } from "../../apps/server/dist/match/MatchManager.js";
 import { RematchManager } from "../../apps/server/dist/match/RematchManager.js";
-import { loadCollisionGeometryFromGlb } from "../../apps/server/dist/physics/GlbCollisionLoader.js";
 import { PlayerInputBuffer } from "../../apps/server/dist/physics/PlayerInputBuffer.js";
 import { ServerMovementController } from "../../apps/server/dist/physics/ServerMovementController.js";
 import { ServerPhysicsWorld } from "../../apps/server/dist/physics/ServerPhysicsWorld.js";
@@ -74,11 +73,7 @@ async function createInitializedRoom(): Promise<{
     configurable: true,
   });
 
-  const [physicsWorld, collisionData] = await Promise.all([
-    ServerPhysicsWorld.create(),
-    loadCollisionGeometryFromGlb(),
-  ]);
-  physicsWorld.setArenaTrimesh(collisionData.vertices, collisionData.indices);
+  const physicsWorld = await ServerPhysicsWorld.createArena();
 
   const internal = room as unknown as InternalRoom;
   internal.physicsWorld = physicsWorld;

@@ -32,7 +32,6 @@ import {
 } from "@combat-zone/shared";
 import { MatchManager } from "../match/MatchManager.js";
 import { RematchManager } from "../match/RematchManager.js";
-import { loadCollisionGeometryFromGlb } from "../physics/GlbCollisionLoader.js";
 import { PlayerInputBuffer } from "../physics/PlayerInputBuffer.js";
 import { ServerMovementController } from "../physics/ServerMovementController.js";
 import {
@@ -97,17 +96,13 @@ export class GameRoom extends Room {
     this.state.rematchRequiredVotes = 0;
     this.state.canRematch = false;
 
-    const [physicsWorld, collisionData] = await Promise.all([
-      ServerPhysicsWorld.create(),
-      loadCollisionGeometryFromGlb(),
-    ]);
+    const physicsWorld = await ServerPhysicsWorld.createArena();
 
     if (this.isDisposed) {
       physicsWorld.dispose();
       return;
     }
 
-    physicsWorld.setArenaTrimesh(collisionData.vertices, collisionData.indices);
     this.physicsWorld = physicsWorld;
     this.playerPhysics = new ServerPlayerPhysics(physicsWorld);
     this.hitDetection = new ServerHitDetection(physicsWorld, this.playerPhysics);
@@ -389,7 +384,7 @@ export class GameRoom extends Room {
     }, SERVER_FIXED_TIMESTEP * 1000);
 
     console.log(
-      `[GameRoom] Created room ${this.roomId} (maxPlayers=${this.maxClients}, simHz=60, patchHz=${AUTHORITATIVE_REPLICATION_HZ}, colliders=${collisionData.sourceMeshCount} COL_* meshes)`
+      `[GameRoom] Created room ${this.roomId} (maxPlayers=${this.maxClients}, simHz=60, patchHz=${AUTHORITATIVE_REPLICATION_HZ})`
     );
   }
 

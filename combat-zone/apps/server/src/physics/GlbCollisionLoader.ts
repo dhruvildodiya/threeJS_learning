@@ -50,7 +50,6 @@ interface GltfDocument {
 export interface ArenaCollisionData {
   readonly vertices: Float32Array;
   readonly indices: Uint32Array;
-  readonly sourceMeshCount: number;
 }
 
 const GLB_MAGIC = 0x46546c67;
@@ -226,7 +225,6 @@ export async function loadCollisionGeometryFromGlb(
   const indexChunks: Uint32Array[] = [];
   let totalVertices = 0;
   let totalIndices = 0;
-  let sourceMeshCount = 0;
 
   for (let nodeIdx = 0; nodeIdx < nodes.length; nodeIdx++) {
     const node = nodes[nodeIdx];
@@ -336,7 +334,6 @@ export async function loadCollisionGeometryFromGlb(
       indexChunks.push(indices);
       totalVertices += posAcc.count;
       totalIndices += indices.length;
-      sourceMeshCount++;
     }
   }
 
@@ -357,6 +354,5 @@ export async function loadCollisionGeometryFromGlb(
   return {
     vertices: mergedVertices,
     indices: mergedIndices,
-    sourceMeshCount,
   };
 }
