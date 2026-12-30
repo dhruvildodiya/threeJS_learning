@@ -232,11 +232,17 @@ const odd = parseSettings({
 });
 assert.equal(odd.fieldOfView, 120);
 assert.equal(odd.crosshair.color, "white");
-assert.deepEqual(old.touchLayout, { opacity: 1, hasLeftFire: false, places: {} });
+assert.deepEqual(old.touchLayout, {
+  opacity: 1,
+  hasLeftFire: false,
+  holdToAim: false,
+  places: {},
+});
 const moved = parseSettings({
   touchLayout: {
     opacity: 0,
     hasLeftFire: true,
+    holdToAim: true,
     places: {
       fire: { x: 0.8, y: 0.7, scale: 1.2 },
       jump: { x: 7, y: -1, scale: 90 },
@@ -248,6 +254,7 @@ const moved = parseSettings({
 assert.deepEqual(moved, {
   opacity: 0.2,
   hasLeftFire: true,
+  holdToAim: true,
   places: {
     fire: { x: 0.8, y: 0.7, scale: 1.2 },
     jump: { x: 1, y: 0, scale: 1.6 },

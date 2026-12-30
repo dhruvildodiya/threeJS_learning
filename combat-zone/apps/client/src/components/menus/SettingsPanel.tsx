@@ -168,6 +168,19 @@ function ButtonsTab({
       >
         Move and resize buttons
       </button>
+      <Choice label="Scope button">
+        {[false, true].map((holdToAim) => (
+          <button
+            key={String(holdToAim)}
+            type="button"
+            className="secondary"
+            aria-pressed={layout.holdToAim === holdToAim}
+            onClick={() => onChange({ ...layout, holdToAim })}
+          >
+            {holdToAim ? "Hold" : "Tap"}
+          </button>
+        ))}
+      </Choice>
       <Choice label="Left fire button">
         {[false, true].map((hasLeftFire) => (
           <button

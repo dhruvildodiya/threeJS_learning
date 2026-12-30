@@ -111,7 +111,10 @@ export function TouchControls({
               id="aim"
               layout={layout}
               isOn={isAiming}
-              onToggle={() => setIsAiming(!isAiming)}
+              onPress={() => setIsAiming(layout.holdToAim || !isAiming)}
+              onRelease={
+                layout.holdToAim ? () => setIsAiming(false) : undefined
+              }
               onDrag={look}
             />
             <HoldButton
@@ -128,7 +131,7 @@ export function TouchControls({
               id="crouch"
               layout={layout}
               isOn={isCrouching}
-              onToggle={() => setIsCrouching(!isCrouching)}
+              onPress={() => setIsCrouching(!isCrouching)}
               onDrag={look}
             />
             <HoldButton
@@ -290,16 +293,22 @@ function ToggleButton({
   id,
   layout,
   isOn,
-  onToggle,
+  onPress,
+  onRelease,
   onDrag,
 }: {
   readonly id: TouchButtonId;
   readonly layout: TouchLayout;
   readonly isOn: boolean;
-  readonly onToggle: () => void;
+  readonly onPress: () => void;
+  readonly onRelease?: () => void;
   readonly onDrag: DragHandlers["onMove"];
 }) {
-  const drag = useDrag({ onStart: onToggle, onMove: onDrag });
+  const drag = useDrag({
+    onStart: onPress,
+    onMove: onDrag,
+    onEnd: onRelease,
+  });
   return (
     <TouchButton id={id} layout={layout} aria-pressed={isOn} {...drag} />
   );

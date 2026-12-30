@@ -21,6 +21,8 @@ export interface TouchButtonPlace {
 export interface TouchLayout {
   readonly opacity: number;
   readonly hasLeftFire: boolean;
+  /** Aims only while the button is down, instead of on until the next tap. */
+  readonly holdToAim: boolean;
   /** Buttons the player moved or resized; the others keep their usual spot. */
   readonly places: Readonly<Partial<Record<TouchButtonId, TouchButtonPlace>>>;
 }
@@ -34,6 +36,7 @@ export const TOUCH_LAYOUT_RANGES = {
 export const DEFAULT_TOUCH_LAYOUT: TouchLayout = {
   opacity: 1,
   hasLeftFire: false,
+  holdToAim: false,
   places: {},
 };
 
@@ -74,6 +77,7 @@ export function parseTouchLayout(raw: unknown): TouchLayout {
       ? clamp(saved.opacity, min, max)
       : DEFAULT_TOUCH_LAYOUT.opacity,
     hasLeftFire: saved.hasLeftFire === true,
+    holdToAim: saved.holdToAim === true,
     places,
   };
 }

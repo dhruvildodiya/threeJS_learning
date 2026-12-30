@@ -86,7 +86,11 @@ export function TouchLayoutEditor({
       return;
     }
     const previous = latest.current;
-    apply({ ...DEFAULT_TOUCH_LAYOUT, hasLeftFire: previous.hasLeftFire });
+    apply({
+      ...previous,
+      opacity: DEFAULT_TOUCH_LAYOUT.opacity,
+      places: DEFAULT_TOUCH_LAYOUT.places,
+    });
     setBeforeReset(previous);
   };
 
