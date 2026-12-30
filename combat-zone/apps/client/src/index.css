@@ -1588,6 +1588,42 @@ body:has(.touch) {
   background: rgba(241, 245, 251, 0.75);
 }
 
+.touch-stick > div,
+.touch-lock {
+  display: grid;
+  place-items: center;
+  color: var(--accent-ink);
+}
+
+.touch-stick svg,
+.touch-lock svg {
+  width: 48%;
+}
+
+/* Letting go here keeps the player running. */
+.touch-lock {
+  position: fixed;
+  width: calc(42 * var(--u));
+  height: calc(42 * var(--u));
+  translate: -50% -50%;
+  color: var(--ink);
+  background: rgba(4, 7, 15, 0.6);
+  border: 2px solid rgba(241, 245, 251, 0.4);
+  border-radius: 50%;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.touch-lock-visible {
+  visibility: visible;
+}
+
+.touch-lock-on {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
 .touch-stick-sprint {
   border-color: var(--accent);
 }

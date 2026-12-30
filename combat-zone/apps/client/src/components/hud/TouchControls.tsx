@@ -10,6 +10,14 @@ const STICK_DEAD_ZONE = 0.17;
 const SPRINT_DISTANCE = 1.15;
 /** Beyond this the stick follows the thumb, so turning back is instant. */
 const STICK_LEASH = 1.4;
+/** How much further up than the start of a sprint the lock sits. */
+const LOCK_DISTANCE = 1.2;
+/** Close enough to the lock to snap onto it. */
+const LOCK_REACH = 0.4;
+/** Any higher and the lock would leave the screen, in pixels. */
+const LOCK_MIN_Y = 28;
+/** With less room than this above the thumb, sprinting would lock by accident. */
+const LOCK_MIN_DISTANCE = 0.8;
 
 export interface TouchControlsProps {
   readonly getInput: () => TouchInput | null;
@@ -83,7 +91,9 @@ export function TouchControls({
     <>
       <Joystick
         getInput={getInput}
+        isAlive={isAlive}
         canSprint={!isAiming}
+        isCrouching={isCrouching}
         onSprint={() => setIsCrouching(false)}
       />
       <div className="touch-look" {...lookDrag} />
@@ -165,18 +175,29 @@ export function TouchControls({
 
 function Joystick({
   getInput,
+  isAlive,
   canSprint,
+  isCrouching,
   onSprint,
 }: {
   readonly getInput: () => TouchInput | null;
+  readonly isAlive: boolean;
   readonly canSprint: boolean;
+  readonly isCrouching: boolean;
   readonly onSprint: () => void;
 }) {
   const baseRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
+  const lockRef = useRef<HTMLDivElement | null>(null);
   const centre = useRef({ x: 0, y: 0 });
   const radius = useRef(1);
   const wasSprinting = useRef(false);
+  /** Where the lock is while a sprint could still be locked. */
+  const lockY = useRef(0);
+  const hasLock = useRef(false);
+  const isOnLock = useRef(false);
+  /** Keeps running forward with the thumb off the stick. */
+  const [isLocked, setIsLocked] = useState(false);
 
   // Moves with the thumb many times a second, so it skips React.
   const show = (x: number, y: number, isSprinting: boolean) => {
@@ -192,8 +213,65 @@ function Joystick({
     }
   };
 
+  const showLock = (x: number, isSprinting: boolean, isOn: boolean) => {
+    const lock = lockRef.current;
+    if (lock) {
+      lock.classList.toggle("touch-lock-visible", isSprinting);
+      lock.classList.toggle("touch-lock-on", isOn);
+      lock.style.left = `${x}px`;
+      lock.style.top = `${lockY.current}px`;
+    }
+    if (isOn && !isOnLock.current) {
+      navigator.vibrate?.(15);
+    }
+    isOnLock.current = isOn;
+  };
+
+  /** Back to its corner, pushed up if it stays locked. */
+  const rest = (staysLocked: boolean) => {
+    wasSprinting.current = false;
+    show(0, staysLocked ? radius.current * -0.6 : 0, staysLocked);
+    showLock(0, false, false);
+    baseRef.current?.classList.remove("touch-stick-active");
+    baseRef.current?.removeAttribute("style");
+    setIsLocked(staysLocked);
+  };
+
+  useEffect(() => {
+    if (!isLocked) {
+      return;
+    }
+    // Aiming slows to a walk; the sprint is back when the scope closes.
+    getInput()?.move(0, 1, canSprint);
+  }, [isLocked, canSprint, getInput]);
+
+  const unlock = useRef(() => {});
+  useEffect(() => {
+    unlock.current = () => {
+      if (isLocked) {
+        getInput()?.move(0, 0, false);
+        rest(false);
+      }
+    };
+  });
+  useEffect(() => {
+    if (!isAlive || isCrouching) {
+      unlock.current();
+    }
+  }, [isAlive, isCrouching]);
+  useEffect(() => {
+    // The game lets go of every control then, so the stick must too.
+    const handleBlur = () => unlock.current();
+    window.addEventListener("blur", handleBlur);
+    return () => window.removeEventListener("blur", handleBlur);
+  }, []);
+  // A locked sprint must not outlive the stick, as when the results come up.
+  useEffect(() => () => getInput()?.move(0, 0, false), [getInput]);
+
   const drag = useDrag({
     onStart: (x, y) => {
+      setIsLocked(false);
+      getInput()?.move(0, 0, false);
       centre.current = { x, y };
       radius.current = (baseRef.current?.offsetWidth ?? 2) / 2;
       show(0, 0, false);
@@ -211,6 +289,8 @@ function Joystick({
       if (distance < STICK_DEAD_ZONE * radius.current) {
         getInput()?.move(0, 0, false);
         show(x - origin.x, y - origin.y, false);
+        showLock(x, false, false);
+        wasSprinting.current = false;
         return;
       }
       const strafe = (x - origin.x) / Math.min(distance, leash);
@@ -220,31 +300,64 @@ function Joystick({
         distance > SPRINT_DISTANCE * radius.current &&
         forward > 0.5;
       if (isSprinting && !wasSprinting.current) {
+        lockY.current = Math.max(
+          LOCK_MIN_Y,
+          y - LOCK_DISTANCE * radius.current
+        );
+        hasLock.current =
+          y - lockY.current >= LOCK_MIN_DISTANCE * radius.current;
         onSprint();
       }
       wasSprinting.current = isSprinting;
       getInput()?.move(clampUnit(strafe), clampUnit(forward), isSprinting);
       const reach = Math.min(distance, radius.current);
       show(strafe * reach, -forward * reach, isSprinting);
+      showLock(
+        x,
+        isSprinting && hasLock.current,
+        isSprinting &&
+          hasLock.current &&
+          y <= lockY.current + LOCK_REACH * radius.current
+      );
     },
     onEnd: () => {
-      wasSprinting.current = false;
-      getInput()?.move(0, 0, false);
-      show(0, 0, false);
-      const base = baseRef.current;
-      if (base) {
-        base.classList.remove("touch-stick-active");
-        base.removeAttribute("style");
+      const staysLocked = isOnLock.current && isAlive;
+      if (!staysLocked) {
+        getInput()?.move(0, 0, false);
       }
+      rest(staysLocked);
     },
   });
 
   return (
     <div className="touch-move" {...drag}>
-      <div ref={baseRef} className="touch-stick">
-        <div ref={knobRef} />
+      <div
+        ref={baseRef}
+        className="touch-stick"
+        role={isLocked ? "status" : undefined}
+        aria-label={isLocked ? "Sprint locked" : undefined}
+      >
+        <div ref={knobRef}>{isLocked && <LockIcon />}</div>
+      </div>
+      <div ref={lockRef} className="touch-lock">
+        <LockIcon />
       </div>
     </div>
+  );
+}
+
+function LockIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.5"
+      strokeLinecap="square"
+      aria-hidden="true"
+    >
+      <path d="M5 11h14v9H5zM8 11V8a4 4 0 0 1 8 0v3" />
+    </svg>
   );
 }
 
