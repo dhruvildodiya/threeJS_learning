@@ -2,6 +2,7 @@
 // are told what happened when a room is really gone.
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
+import net from "node:net";
 import path from "node:path";
 import {
   GameClient,
@@ -153,6 +154,70 @@ async function restart(signal: "SIGKILL" | "SIGTERM") {
   await Promise.all([host.disconnect(), friend.disconnect()]);
 }
 
+/**
+ * What the live host does: the server's goodbye never arrives, and a dead
+ * connection stays open for another 20 seconds.
+ */
+async function startSlowHost(serverPort: number): Promise<number> {
+  const port = nextPort++;
+  const host = net.createServer((client) => {
+    const server = net.connect(serverPort, "localhost");
+    let isSocket = false;
+    client.on("data", (data) => server.write(data));
+    server.on("data", (data) => {
+      const isGoodbye = isSocket && data[0] === 0x88;
+      isSocket ||= data.toString("latin1", 0, 12) === "HTTP/1.1 101";
+      if (!isGoodbye) {
+        client.write(data);
+      }
+    });
+    server.on("close", () => {
+      setTimeout(() => client.destroy(), isSocket ? 20_000 : 0);
+    });
+    client.on("close", () => server.destroy());
+    client.on("error", () => server.destroy());
+    server.on("error", () => {});
+  });
+  await new Promise<void>((resolve) => host.listen(port, resolve));
+  return port;
+}
+
+async function leaveOnSlowHost() {
+  const port = nextPort++;
+  await startServer(port);
+  const { host, friend } = await lobby(await startSlowHost(port));
+  // Quiet lobbies must not be mistaken for lost connections
+  await sleep(8000);
+  assert.equal(host.getSnapshot().isReconnecting, false);
+  assert.equal(host.getSnapshot().room?.playerCount, 2);
+
+  void friend.disconnect();
+  assert.equal(friend.getSnapshot().status, "disconnected", "Out at once");
+  await until(() => host.getSnapshot().room?.playerCount === 1, "seen leaving", 1000);
+  await friend.createPrivateRoom({ name: "Friend", characterId: 1 });
+  assert.equal(friend.getSnapshot().status, "connected", "Free to join again");
+  void host.disconnect();
+  void friend.disconnect();
+}
+
+async function restartOnSlowHost() {
+  const port = nextPort++;
+  const server = await startServer(port);
+  const { host, friend } = await lobby(await startSlowHost(port));
+  host.sendReadyState(true);
+  friend.sendReadyState(true);
+  await until(() => state(host) === "IN_PROGRESS", "match on");
+  server.kill("SIGTERM");
+  await new Promise((r) => server.once("exit", r));
+  await startServer(port);
+  const start = performance.now();
+  await until(() => host.getSnapshot().isReconnecting, "noticed the silence", 9000);
+  await until(() => host.getSnapshot().error, "told why", 3000);
+  assert.match(host.getSnapshot().error!, /server restarted/);
+  assert.ok(performance.now() - start < 9500, "Well before the host gives up");
+  void friend.disconnect();
+}
+
 let failures = 0;
 try {
   const checks = {
@@ -161,6 +226,8 @@ try {
     "Away for too long": awayTooLong(),
     "Server killed": restart("SIGKILL"),
     "Server shut down": restart("SIGTERM"),
+    "Leaving through a slow host": leaveOnSlowHost(),
+    "Restart behind a slow host": restartOnSlowHost(),
   };
   const results = await Promise.allSettled(Object.values(checks));
   Object.keys(checks).forEach((name, i) => {

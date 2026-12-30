@@ -123,6 +123,9 @@ const DEFAULT_SERVER_URL =
     ? globalThis.location.origin
     : `ws://${globalThis.location?.hostname || "localhost"}:2567`);
 
+const SILENCE_CHECK_MS = 1500;
+const SILENCE_LIMIT_MS = 6000;
+
 const UNREACHABLE = "Can't reach the game server. Try again in a moment.";
 const SERVER_RESTARTED =
   "The game server restarted, so that room is gone. Start a new one to keep playing.";
@@ -263,21 +266,20 @@ export class GameClient {
       return;
     }
 
-    const activeRoom = this.room;
+    // Hosts can take 20 seconds to pass on the server's goodbye, so the player
+    // is out as soon as they say so.
+    const goodbye = this.room.leave();
     this.room = null;
-    try {
-      await activeRoom.leave();
-    } finally {
-      this.updateSnapshot({
-        status: "disconnected",
-        sessionId: null,
-        room: null,
-        ownerWeaponState: null,
-        error: null,
-        lastEvent: "Left room",
-        isReconnecting: false,
-      });
-    }
+    this.updateSnapshot({
+      status: "disconnected",
+      sessionId: null,
+      room: null,
+      ownerWeaponState: null,
+      error: null,
+      lastEvent: "Left room",
+      isReconnecting: false,
+    });
+    await goodbye;
   }
 
   dispose(): void {
@@ -428,6 +430,37 @@ export class GameClient {
     }
   }
 
+  /**
+   * Some hosts keep a connection open long after the server behind it is gone,
+   * which looks like a frozen game. Without an answer it counts as lost.
+   */
+  private watchForSilence(room: Room<SyncedRoomState>): void {
+    let lastHeard = performance.now();
+    let lastCheck = lastHeard;
+    const heard = () => {
+      lastHeard = performance.now();
+    };
+    room.onStateChange(heard);
+    const timer = setInterval(() => {
+      if (this.room !== room) {
+        clearInterval(timer);
+        return;
+      }
+      const now = performance.now();
+      // A phone or tab that was asleep has not listened, so start over.
+      const wasAsleep = now - lastCheck > SILENCE_CHECK_MS * 3;
+      lastCheck = now;
+      if (wasAsleep || this.snapshot.isReconnecting) {
+        lastHeard = now;
+      }
+      if (now - lastHeard > SILENCE_LIMIT_MS) {
+        room.connection.close(CloseCode.MAY_TRY_RECONNECT);
+      } else if (now - lastHeard > SILENCE_CHECK_MS / 2 || wasAsleep) {
+        room.ping(heard);
+      }
+    }, SILENCE_CHECK_MS);
+  }
+
   /** The server no longer knows this player: say why instead of retrying. */
   private async giveUpRoom(
     room: Room<SyncedRoomState>,
@@ -481,6 +514,7 @@ export class GameClient {
     // By default a drop in the first seconds is final, which is just when
     // people on phones switch apps to send the invite.
     room.reconnection.minUptime = 0;
+    this.watchForSilence(room);
     this.knownPlayerIds.clear();
 
     const syncState = (state: SyncedRoomState) => {
