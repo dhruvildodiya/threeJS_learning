@@ -172,6 +172,7 @@ export class GameEngine {
   private lastAimedTargetKey = "";
   private movementSequence = 0;
   private isMultiplayerConnected = false;
+  private isPracticeRange = false;
   private matchState: MatchState = "WAITING";
   private latestLocalServerState: PlayerStateSnapshot | null = null;
   private serverLocalAlive = true;
@@ -369,10 +370,18 @@ export class GameEngine {
     return this.menuStage.getLabels();
   }
 
-  /** Practice targets only stand in the arena while someone is practising. */
+  /** Warming up in an online room is offline too, but not the practice range. */
+  setPracticeRange(isPracticeRange: boolean): void {
+    this.isPracticeRange = isPracticeRange;
+    this.refreshTargets();
+  }
+
+  /** Practice targets only stand in the arena on the practice range. */
   private refreshTargets(): void {
     this.targetManager?.setActive(
-      !this.isMultiplayerConnected && !this.menuStage.isActive()
+      this.isPracticeRange &&
+        !this.isMultiplayerConnected &&
+        !this.menuStage.isActive()
     );
   }
 

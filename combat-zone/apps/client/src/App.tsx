@@ -237,6 +237,7 @@ export function App() {
           ((isConnected && !isInLobby) || isPracticing || isWarmingUp)
         }
         stageView={stageView}
+        isPracticeRange={isPracticing && !isConnected}
         onReady={() => setIsArenaReady(true)}
         isReconnecting={snapshot.isReconnecting}
         players={room?.players ?? []}

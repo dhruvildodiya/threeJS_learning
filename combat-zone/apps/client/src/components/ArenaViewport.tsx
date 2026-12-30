@@ -88,6 +88,8 @@ export interface ArenaViewportProps {
   isHudVisible: boolean;
   /** The scene behind the menus; null while playing. */
   stageView: StageView | null;
+  /** Puts up the targets to shoot at. */
+  isPracticeRange: boolean;
   onReady: () => void;
   isReconnecting?: boolean;
   serverTick?: number | null;
@@ -131,6 +133,7 @@ export function ArenaViewport({
   onPointerLockChange,
   isHudVisible,
   stageView,
+  isPracticeRange,
   onReady,
   isReconnecting = false,
   serverTick = null,
@@ -313,6 +316,10 @@ export function ArenaViewport({
   useEffect(() => {
     engineRef.current?.setMenuStage(stageView);
   }, [stageView]);
+
+  useEffect(() => {
+    engineRef.current?.setPracticeRange(isPracticeRange);
+  }, [isPracticeRange]);
 
   useEffect(() => {
     if (envStatus.source !== "loading") {
