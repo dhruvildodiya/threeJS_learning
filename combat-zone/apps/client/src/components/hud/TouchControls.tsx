@@ -1,22 +1,19 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type PointerEvent,
-  type ReactNode,
-} from "react";
-import type { TouchAction, TouchInput } from "../../player/InputManager";
+import { useEffect, useRef, useState } from "react";
+import type { TouchInput } from "../../player/InputManager";
+import type { TouchButtonId, TouchLayout } from "../../touchLayout";
+import { TouchButton } from "./TouchButton";
+import { useDrag, type DragHandlers } from "./useDrag";
 
-/** How far the stick travels from its centre, in pixels. */
-const STICK_RADIUS = 52;
-const STICK_DEAD_ZONE = 9;
+/** Distances from the centre of the stick, as a share of its radius. */
+const STICK_DEAD_ZONE = 0.17;
 /** Pushing past the rim sprints. */
-const SPRINT_DISTANCE = STICK_RADIUS * 1.15;
+const SPRINT_DISTANCE = 1.15;
 /** Beyond this the stick follows the thumb, so turning back is instant. */
-const STICK_LEASH = STICK_RADIUS * 1.4;
+const STICK_LEASH = 1.4;
 
 export interface TouchControlsProps {
   readonly getInput: () => TouchInput | null;
+  readonly layout: TouchLayout;
   readonly isAlive: boolean;
   readonly isLowAmmo: boolean;
   /** Whether there is a score to look at. */
@@ -25,53 +22,10 @@ export interface TouchControlsProps {
   readonly onPause: () => void;
 }
 
-interface DragHandlers {
-  readonly onStart?: (x: number, y: number, zone: HTMLElement) => void;
-  /** Position, and movement since the last call. */
-  readonly onMove?: (x: number, y: number, dx: number, dy: number) => void;
-  readonly onEnd?: () => void;
-}
-
-/** Follows one finger from touch to release, ignoring any others. */
-function useDrag({ onStart, onMove, onEnd }: DragHandlers) {
-  const finger = useRef<{ id: number; x: number; y: number } | null>(null);
-  const handleEnd = (event: PointerEvent) => {
-    if (finger.current?.id === event.pointerId) {
-      finger.current = null;
-      onEnd?.();
-    }
-  };
-  return {
-    onPointerDown: (event: PointerEvent<HTMLElement>) => {
-      if (finger.current) {
-        return;
-      }
-      // Touches stay with the element they began on; a mouse has to be told.
-      if (event.pointerType === "mouse") {
-        event.currentTarget.setPointerCapture(event.pointerId);
-      }
-      const { clientX: x, clientY: y } = event;
-      finger.current = { id: event.pointerId, x, y };
-      onStart?.(x, y, event.currentTarget);
-    },
-    onPointerMove: (event: PointerEvent) => {
-      const last = finger.current;
-      if (last?.id !== event.pointerId) {
-        return;
-      }
-      const { clientX: x, clientY: y } = event;
-      finger.current = { id: last.id, x, y };
-      onMove?.(x, y, x - last.x, y - last.y);
-    },
-    onPointerUp: handleEnd,
-    onPointerCancel: handleEnd,
-    onLostPointerCapture: handleEnd,
-  };
-}
-
 /** Joystick on the left, looking around on the right, buttons on top of it. */
 export function TouchControls({
   getInput,
+  layout,
   isAlive,
   isLowAmmo,
   hasScoreboard,
@@ -109,6 +63,17 @@ export function TouchControls({
   const look = (_x: number, _y: number, dx: number, dy: number) =>
     getInput()?.look(dx, dy);
   const lookDrag = useDrag({ onMove: look });
+  // With two fire buttons, letting go of one must not stop the other.
+  const heldFire = useRef(new Set<TouchButtonId>());
+  const pressFire = (id: TouchButtonId) => {
+    heldFire.current.add(id);
+    getInput()?.press("fire");
+  };
+  const releaseFire = (id: TouchButtonId) => {
+    if (heldFire.current.delete(id) && heldFire.current.size === 0) {
+      getInput()?.release("fire");
+    }
+  };
   const scoreDrag = useDrag({
     onStart: () => onScoreboard(true),
     onEnd: () => onScoreboard(false),
@@ -124,72 +89,72 @@ export function TouchControls({
       <div className="touch-look" {...lookDrag} />
 
       <div className="touch-buttons">
-        <button
-          type="button"
-          className="touch-button touch-pause"
-          aria-label="Pause"
-          // A click never comes while the other thumb is down.
-          onPointerUp={onPause}
-        >
-          <Icon>
-            <path d="M8 5v14M16 5v14" />
-          </Icon>
-        </button>
-        {hasScoreboard && (
-          <button
-            type="button"
-            className="touch-button touch-score"
-            aria-label="Hold for the scoreboard"
-            {...scoreDrag}
-          >
-            <Icon>
-              <path d="M5 7h14M5 12h14M5 17h14" />
-            </Icon>
-          </button>
-        )}
         {isAlive && (
           <>
-            <HoldButton action="fire" label="Fire" getInput={getInput} onDrag={look}>
-              <path d="M12 3c2.4 2.2 3.4 4.8 3.4 8v7H8.6v-7c0-3.2 1-5.8 3.4-8zM8.6 21h6.8" />
-            </HoldButton>
+            <HoldButton
+              id="fire"
+              layout={layout}
+              onPress={() => pressFire("fire")}
+              onRelease={() => releaseFire("fire")}
+              onDrag={look}
+            />
+            {layout.hasLeftFire && (
+              <HoldButton
+                id="fire-left"
+                layout={layout}
+                onPress={() => pressFire("fire-left")}
+                onRelease={() => releaseFire("fire-left")}
+                onDrag={look}
+              />
+            )}
             <ToggleButton
-              name="aim"
-              label="Aim"
+              id="aim"
+              layout={layout}
               isOn={isAiming}
               onToggle={() => setIsAiming(!isAiming)}
               onDrag={look}
-            >
-              <circle cx="12" cy="12" r="6.5" />
-              <path d="M12 2v5M12 17v5M2 12h5M17 12h5" />
-            </ToggleButton>
+            />
             <HoldButton
-              action="jump"
-              label="Jump"
-              getInput={getInput}
+              id="jump"
+              layout={layout}
+              onPress={() => {
+                getInput()?.press("jump");
+                setIsCrouching(false);
+              }}
+              onRelease={() => getInput()?.release("jump")}
               onDrag={look}
-              onPress={() => setIsCrouching(false)}
-            >
-              <path d="M5 12l7-7 7 7M5 19l7-7 7 7" />
-            </HoldButton>
+            />
             <ToggleButton
-              name="crouch"
-              label="Crouch"
+              id="crouch"
+              layout={layout}
               isOn={isCrouching}
               onToggle={() => setIsCrouching(!isCrouching)}
               onDrag={look}
-            >
-              <path d="M5 5l7 7 7-7M5 19h14" />
-            </ToggleButton>
+            />
             <HoldButton
-              action="reload"
-              label="Reload"
-              getInput={getInput}
+              id="reload"
+              layout={layout}
+              onPress={() => getInput()?.press("reload")}
+              onRelease={() => getInput()?.release("reload")}
               isUrgent={isLowAmmo}
-            >
-              <path d="M19 12a7 7 0 1 1-2.2-5.1M19 3v5h-5" />
-            </HoldButton>
+            />
           </>
         )}
+        {hasScoreboard && (
+          <TouchButton
+            id="score"
+            layout={layout}
+            aria-label="Hold for the scoreboard"
+            {...scoreDrag}
+          />
+        )}
+        {/* Last, so no other button can cover it. */}
+        <TouchButton
+          id="pause"
+          layout={layout}
+          // A click never comes while the other thumb is down.
+          onPointerUp={onPause}
+        />
       </div>
     </>
   );
@@ -207,6 +172,7 @@ function Joystick({
   const baseRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
   const centre = useRef({ x: 0, y: 0 });
+  const radius = useRef(1);
   const wasSprinting = useRef(false);
 
   // Moves with the thumb many times a second, so it skips React.
@@ -226,32 +192,36 @@ function Joystick({
   const drag = useDrag({
     onStart: (x, y) => {
       centre.current = { x, y };
+      radius.current = (baseRef.current?.offsetWidth ?? 2) / 2;
       show(0, 0, false);
       baseRef.current?.classList.add("touch-stick-active");
     },
     onMove: (x, y) => {
       const origin = centre.current;
       const distance = Math.hypot(x - origin.x, y - origin.y);
-      if (distance > STICK_LEASH) {
-        const pull = 1 - STICK_LEASH / distance;
+      const leash = STICK_LEASH * radius.current;
+      if (distance > leash) {
+        const pull = 1 - leash / distance;
         origin.x += (x - origin.x) * pull;
         origin.y += (y - origin.y) * pull;
       }
-      if (distance < STICK_DEAD_ZONE) {
+      if (distance < STICK_DEAD_ZONE * radius.current) {
         getInput()?.move(0, 0, false);
         show(x - origin.x, y - origin.y, false);
         return;
       }
-      const strafe = (x - origin.x) / Math.min(distance, STICK_LEASH);
-      const forward = (origin.y - y) / Math.min(distance, STICK_LEASH);
+      const strafe = (x - origin.x) / Math.min(distance, leash);
+      const forward = (origin.y - y) / Math.min(distance, leash);
       const isSprinting =
-        canSprint && distance > SPRINT_DISTANCE && forward > 0.5;
+        canSprint &&
+        distance > SPRINT_DISTANCE * radius.current &&
+        forward > 0.5;
       if (isSprinting && !wasSprinting.current) {
         onSprint();
       }
       wasSprinting.current = isSprinting;
       getInput()?.move(clampUnit(strafe), clampUnit(forward), isSprinting);
-      const reach = Math.min(distance, STICK_RADIUS);
+      const reach = Math.min(distance, radius.current);
       show(strafe * reach, -forward * reach, isSprinting);
     },
     onEnd: () => {
@@ -281,84 +251,56 @@ function clampUnit(value: number): number {
 
 /** Held for as long as the thumb is down, and turns the view when it slides. */
 function HoldButton({
-  action,
-  label,
-  getInput,
-  onDrag,
+  id,
+  layout,
   onPress,
+  onRelease,
+  onDrag,
   isUrgent = false,
-  children,
 }: {
-  readonly action: TouchAction;
-  readonly label: string;
-  readonly getInput: () => TouchInput | null;
+  readonly id: TouchButtonId;
+  readonly layout: TouchLayout;
+  readonly onPress: () => void;
+  readonly onRelease: () => void;
   readonly onDrag?: DragHandlers["onMove"];
-  readonly onPress?: () => void;
   readonly isUrgent?: boolean;
-  readonly children: ReactNode;
 }) {
   // Dying removes the button under the thumb, which sends no release.
-  useEffect(() => () => getInput()?.release(action), [action, getInput]);
+  const release = useRef(onRelease);
+  useEffect(() => {
+    release.current = onRelease;
+  });
+  useEffect(() => () => release.current(), []);
   const drag = useDrag({
-    onStart: () => {
-      getInput()?.press(action);
-      onPress?.();
-    },
+    onStart: onPress,
     onMove: onDrag,
-    onEnd: () => getInput()?.release(action),
+    onEnd: onRelease,
   });
   return (
-    <button
-      type="button"
-      className={`touch-button touch-${action}${isUrgent ? " touch-urgent" : ""}`}
-      aria-label={label}
+    <TouchButton
+      id={id}
+      layout={layout}
+      className={isUrgent ? "touch-urgent" : ""}
       {...drag}
-    >
-      <Icon>{children}</Icon>
-    </button>
+    />
   );
 }
 
 function ToggleButton({
-  name,
-  label,
+  id,
+  layout,
   isOn,
   onToggle,
   onDrag,
-  children,
 }: {
-  readonly name: "aim" | "crouch";
-  readonly label: string;
+  readonly id: TouchButtonId;
+  readonly layout: TouchLayout;
   readonly isOn: boolean;
   readonly onToggle: () => void;
   readonly onDrag: DragHandlers["onMove"];
-  readonly children: ReactNode;
 }) {
   const drag = useDrag({ onStart: onToggle, onMove: onDrag });
   return (
-    <button
-      type="button"
-      className={`touch-button touch-${name}`}
-      aria-label={label}
-      aria-pressed={isOn}
-      {...drag}
-    >
-      <Icon>{children}</Icon>
-    </button>
-  );
-}
-
-function Icon({ children }: { readonly children: ReactNode }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="square"
-      aria-hidden="true"
-    >
-      {children}
-    </svg>
+    <TouchButton id={id} layout={layout} aria-pressed={isOn} {...drag} />
   );
 }

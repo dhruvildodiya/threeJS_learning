@@ -1090,6 +1090,7 @@ export function ArenaViewport({
       {isTouch && isPointerLocked && !isShowingResults && cameraMode === "fps" && (
         <TouchControls
           getInput={getTouchInput}
+          layout={settings.touchLayout}
           isAlive={isLocalAlive}
           isLowAmmo={
             weaponState?.equipped != null &&

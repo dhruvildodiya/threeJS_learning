@@ -1,0 +1,79 @@
+export const TOUCH_BUTTONS = {
+  fire: "Fire",
+  "fire-left": "Left fire",
+  aim: "Aim",
+  jump: "Jump",
+  crouch: "Crouch",
+  reload: "Reload",
+  score: "Scoreboard",
+  pause: "Pause",
+} as const;
+
+export type TouchButtonId = keyof typeof TOUCH_BUTTONS;
+
+export interface TouchButtonPlace {
+  /** Centre of the button as a share of the screen, so it fits any phone. */
+  readonly x: number;
+  readonly y: number;
+  readonly scale: number;
+}
+
+export interface TouchLayout {
+  readonly opacity: number;
+  readonly hasLeftFire: boolean;
+  /** Buttons the player moved or resized; the others keep their usual spot. */
+  readonly places: Readonly<Partial<Record<TouchButtonId, TouchButtonPlace>>>;
+}
+
+export const TOUCH_LAYOUT_RANGES = {
+  /** Never invisible: a lost button is hard to find again. */
+  opacity: { min: 0.2, max: 1, step: 0.05 },
+  scale: { min: 0.7, max: 1.6, step: 0.05 },
+} as const;
+
+export const DEFAULT_TOUCH_LAYOUT: TouchLayout = {
+  opacity: 1,
+  hasLeftFire: false,
+  places: {},
+};
+
+function isNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function parsePlace(raw: unknown): TouchButtonPlace | null {
+  const { x, y, scale } = (raw ?? {}) as Partial<TouchButtonPlace>;
+  if (!isNumber(x) || !isNumber(y) || !isNumber(scale)) {
+    return null;
+  }
+  const { min, max } = TOUCH_LAYOUT_RANGES.scale;
+  return {
+    x: clamp(x, 0, 1),
+    y: clamp(y, 0, 1),
+    scale: clamp(scale, min, max),
+  };
+}
+
+/** Fills in whatever is missing or broken in a saved layout. */
+export function parseTouchLayout(raw: unknown): TouchLayout {
+  const saved = (raw ?? {}) as Partial<TouchLayout>;
+  const { min, max } = TOUCH_LAYOUT_RANGES.opacity;
+  const places: Partial<Record<TouchButtonId, TouchButtonPlace>> = {};
+  for (const id of Object.keys(TOUCH_BUTTONS) as TouchButtonId[]) {
+    const place = parsePlace(saved.places?.[id]);
+    if (place) {
+      places[id] = place;
+    }
+  }
+  return {
+    opacity: isNumber(saved.opacity)
+      ? clamp(saved.opacity, min, max)
+      : DEFAULT_TOUCH_LAYOUT.opacity,
+    hasLeftFire: saved.hasLeftFire === true,
+    places,
+  };
+}

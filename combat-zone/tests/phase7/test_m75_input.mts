@@ -232,6 +232,34 @@ const odd = parseSettings({
 });
 assert.equal(odd.fieldOfView, 120);
 assert.equal(odd.crosshair.color, "white");
+assert.deepEqual(old.touchLayout, { opacity: 1, hasLeftFire: false, places: {} });
+const moved = parseSettings({
+  touchLayout: {
+    opacity: 0,
+    hasLeftFire: true,
+    places: {
+      fire: { x: 0.8, y: 0.7, scale: 1.2 },
+      jump: { x: 7, y: -1, scale: 90 },
+      aim: { x: "left", y: 0.5, scale: 1 },
+      grenade: { x: 0.5, y: 0.5, scale: 1 },
+    },
+  },
+}).touchLayout;
+assert.deepEqual(moved, {
+  opacity: 0.2,
+  hasLeftFire: true,
+  places: {
+    fire: { x: 0.8, y: 0.7, scale: 1.2 },
+    jump: { x: 1, y: 0, scale: 1.6 },
+  },
+});
+for (const broken of [null, "x", { places: 3 }, { places: { fire: null } }]) {
+  assert.deepEqual(
+    parseSettings({ touchLayout: broken }).touchLayout,
+    old.touchLayout
+  );
+}
+
 let saved: string | null = null;
 Object.assign(globalThis, { localStorage: { getItem: () => saved } });
 assert.equal(loadSettings().graphics, "high");

@@ -7,17 +7,27 @@ import {
   type GameSettings,
 } from "../../settings";
 import { useIsTouch } from "../../touch";
+import type { TouchLayout } from "../../touchLayout";
 import { Crosshair } from "../hud/Crosshair";
 import { toggleFullscreen, useIsFullscreen } from "./fullscreen";
 import { KeySettings } from "./KeySettings";
+import { Slider } from "./Slider";
+import { TouchLayoutEditor } from "./TouchLayoutEditor";
 
 export interface SettingsProps {
   readonly settings: GameSettings;
   readonly onChange: (settings: GameSettings) => void;
 }
 
-const TABS = { game: "Game", crosshair: "Crosshair", keys: "Keys" } as const;
+const TABS = {
+  game: "Game",
+  crosshair: "Crosshair",
+  keys: "Keys",
+  buttons: "Buttons",
+} as const;
 type Tab = keyof typeof TABS;
+const PC_TABS: readonly Tab[] = ["game", "crosshair", "keys"];
+const TOUCH_TABS: readonly Tab[] = ["game", "crosshair", "buttons"];
 
 const SHAPE_LABELS: Readonly<Record<CrosshairSettings["shape"], string>> = {
   cross: "Cross",
@@ -34,9 +44,7 @@ export function SettingsPanel({ settings, onChange }: SettingsProps) {
   return (
     <div className="settings">
       <div className="settings-tabs" role="group" aria-label="Settings pages">
-        {(Object.keys(TABS) as Tab[])
-          .filter((id) => id !== "keys" || !isTouch)
-          .map((id) => (
+        {(isTouch ? TOUCH_TABS : PC_TABS).map((id) => (
           <button
             key={id}
             type="button"
@@ -60,6 +68,12 @@ export function SettingsPanel({ settings, onChange }: SettingsProps) {
         <KeySettings
           bindings={settings.bindings}
           onChange={(bindings) => change({ bindings })}
+        />
+      )}
+      {tab === "buttons" && (
+        <ButtonsTab
+          layout={settings.touchLayout}
+          onChange={(touchLayout) => change({ touchLayout })}
         />
       )}
     </div>
@@ -137,6 +151,50 @@ function GameTab({
   );
 }
 
+function ButtonsTab({
+  layout,
+  onChange,
+}: {
+  readonly layout: TouchLayout;
+  readonly onChange: (layout: TouchLayout) => void;
+}) {
+  const [isEditing, setIsEditing] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="secondary"
+        onClick={() => setIsEditing(true)}
+      >
+        Move and resize buttons
+      </button>
+      <Choice label="Left fire button">
+        {[false, true].map((hasLeftFire) => (
+          <button
+            key={String(hasLeftFire)}
+            type="button"
+            className="secondary"
+            aria-pressed={layout.hasLeftFire === hasLeftFire}
+            onClick={() => onChange({ ...layout, hasLeftFire })}
+          >
+            {hasLeftFire ? "On" : "Off"}
+          </button>
+        ))}
+      </Choice>
+      <p className="menu-hint">
+        A second fire button lets one thumb shoot while the other aims.
+      </p>
+      {isEditing && (
+        <TouchLayoutEditor
+          layout={layout}
+          onChange={onChange}
+          onDone={() => setIsEditing(false)}
+        />
+      )}
+    </>
+  );
+}
+
 function CrosshairTab({
   look,
   change,
@@ -197,34 +255,6 @@ function CrosshairTab({
         The lines open up when your shots get less accurate.
       </p>
     </>
-  );
-}
-
-function Slider({
-  label,
-  range,
-  value,
-  shown,
-  onChange,
-}: {
-  readonly label: string;
-  readonly range: { readonly min: number; readonly max: number; readonly step: number };
-  readonly value: number;
-  readonly shown: string;
-  readonly onChange: (value: number) => void;
-}) {
-  return (
-    <label className="setting">
-      <span>{label}</span>
-      <input
-        type="range"
-        {...range}
-        value={value}
-        aria-valuetext={shown}
-        onChange={(event) => onChange(Number(event.target.value))}
-      />
-      <output>{shown}</output>
-    </label>
   );
 }
 

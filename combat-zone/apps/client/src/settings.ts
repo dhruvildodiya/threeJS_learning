@@ -1,6 +1,7 @@
 import { CHARACTER_COUNT, sanitizePlayerName } from "@combat-zone/shared";
 import { parseBindings, type KeyBindings } from "./player/keyBindings";
 import { isTouchDevice } from "./touch";
+import { parseTouchLayout, type TouchLayout } from "./touchLayout";
 
 export type GraphicsQuality = "low" | "high";
 
@@ -33,6 +34,7 @@ export interface GameSettings {
   readonly graphics: GraphicsQuality;
   readonly crosshair: CrosshairSettings;
   readonly bindings: KeyBindings;
+  readonly touchLayout: TouchLayout;
 }
 
 export const SETTING_RANGES = {
@@ -82,6 +84,7 @@ export function parseSettings(raw: Record<string, unknown>): GameSettings {
       size: inRange(crosshair.size, SETTING_RANGES.crosshairSize, 8),
     },
     bindings: parseBindings(raw.bindings),
+    touchLayout: parseTouchLayout(raw.touchLayout),
   };
 }
 

@@ -1519,6 +1519,11 @@ body:has(.touch) {
   --safe-left: max(0.9rem, env(safe-area-inset-left));
   --safe-right: max(0.9rem, env(safe-area-inset-right));
   --safe-bottom: max(0.9rem, env(safe-area-inset-bottom));
+  /* One design pixel. The controls grow and shrink with the screen. */
+  --u: 1px;
+  /* Lifts the controls to where hands hold a tablet. */
+  --lift: 0px;
+  --thumb-bottom: calc(var(--safe-bottom) + var(--lift));
   height: 100dvh;
   touch-action: manipulation;
   user-select: none;
@@ -1559,11 +1564,11 @@ body:has(.touch) {
 
 .touch-stick {
   position: fixed;
-  left: calc(var(--safe-left) + 72px);
-  bottom: calc(var(--safe-bottom) + 14px);
-  width: 104px;
-  height: 104px;
-  margin-left: -52px;
+  left: calc(var(--safe-left) + 72 * var(--u));
+  bottom: calc(var(--thumb-bottom) + 14 * var(--u));
+  width: calc(104 * var(--u));
+  height: calc(104 * var(--u));
+  margin-left: calc(-52 * var(--u));
   border: 2px solid rgba(241, 245, 251, 0.4);
   border-radius: 50%;
   background: rgba(4, 7, 15, 0.28);
@@ -1572,13 +1577,13 @@ body:has(.touch) {
 }
 
 .touch-stick-active {
-  margin-top: -52px;
+  margin-top: calc(-52 * var(--u));
   opacity: 1;
 }
 
 .touch-stick > div {
   position: absolute;
-  inset: 26px;
+  inset: 25%;
   border-radius: 50%;
   background: rgba(241, 245, 251, 0.75);
 }
@@ -1599,11 +1604,14 @@ body:has(.touch) {
 }
 
 .touch-button {
+  --size: 56;
+  --diameter: calc(var(--size) * var(--scale, 1) * var(--u));
   position: absolute;
   display: grid;
   place-items: center;
-  width: 56px;
-  height: 56px;
+  width: var(--diameter);
+  height: var(--diameter);
+  opacity: var(--touch-opacity, 1);
   padding: 0;
   color: var(--ink);
   border: 2px solid rgba(241, 245, 251, 0.4);
@@ -1627,75 +1635,87 @@ body:has(.touch) {
   color: var(--accent-ink);
   background: var(--accent);
   border-color: var(--accent);
+  opacity: 1;
 }
 
 .touch .touch-fire {
-  right: calc(var(--safe-right) + 70px);
-  bottom: calc(var(--safe-bottom) + 18px);
-  width: 86px;
-  height: 86px;
+  --size: 86;
+  right: calc(var(--safe-right) + 70 * var(--u));
+  bottom: calc(var(--thumb-bottom) + 18 * var(--u));
+}
+
+.touch .touch-fire-left {
+  --size: 64;
+  left: calc(var(--safe-left) + 8 * var(--u));
+  bottom: calc(var(--thumb-bottom) + 128 * var(--u));
 }
 
 .touch .touch-aim {
-  right: calc(var(--safe-right) + 85px);
-  bottom: calc(var(--safe-bottom) + 116px);
+  right: calc(var(--safe-right) + 85 * var(--u));
+  bottom: calc(var(--thumb-bottom) + 116 * var(--u));
 }
 
 .touch .touch-jump {
   right: var(--safe-right);
-  bottom: calc(var(--safe-bottom) + 72px);
+  bottom: calc(var(--thumb-bottom) + 72 * var(--u));
 }
 
 .touch .touch-crouch {
   right: var(--safe-right);
-  bottom: var(--safe-bottom);
+  bottom: var(--thumb-bottom);
 }
 
 .touch .touch-reload {
-  right: calc(var(--safe-right) + 158px);
-  bottom: calc(var(--safe-bottom) + 84px);
-  width: 48px;
-  height: 48px;
+  --size: 48;
+  right: calc(var(--safe-right) + 158 * var(--u));
+  bottom: calc(var(--thumb-bottom) + 84 * var(--u));
 }
 
 .touch .touch-pause,
 .touch .touch-score {
+  --size: 44;
   top: max(0.7rem, env(safe-area-inset-top));
   left: var(--safe-left);
-  width: 44px;
-  height: 44px;
 }
 
 .touch .touch-score {
-  left: calc(var(--safe-left) + 54px);
+  left: calc(var(--safe-left) + 54 * var(--u));
 }
 
 /* The thumbs own both corners, so health and weapons move between them. */
 .touch .hud-health {
-  left: calc(50% - 132px);
-  bottom: calc(var(--safe-bottom) + 42px);
-  width: 120px;
+  z-index: 1;
+  left: calc(50% - 124 * var(--u));
+  bottom: calc(var(--safe-bottom) + 45 * var(--u));
+  width: calc(120 * var(--u));
 }
 
 .touch .hud-health strong,
 .touch .hud-ammo strong {
-  font-size: 1.9rem;
+  font-size: calc(28 * var(--u));
 }
 
 .touch .hud-health-bar {
-  height: 6px;
-  margin-top: 0.3rem;
+  height: calc(6 * var(--u));
+  margin-top: calc(4 * var(--u));
 }
 
 .touch .hud-weapon {
   right: auto;
-  left: calc(50% - 132px);
+  left: calc(50% - 132 * var(--u));
   bottom: calc(var(--safe-bottom) - 0.4rem);
-  width: 264px;
+  width: calc(264 * var(--u));
+}
+
+/* The gun is right behind these numbers. */
+.touch .hud-ammo {
+  height: calc(48 * var(--u));
+  padding: calc(5 * var(--u)) calc(8 * var(--u));
+  background: rgba(2, 6, 23, 0.6);
 }
 
 .touch .hud-ammo span {
-  font-size: 1rem;
+  font-size: calc(16 * var(--u));
 }
 
 .touch .hud-weapon-name,
@@ -1707,24 +1727,24 @@ body:has(.touch) {
 
 .touch .hud-slots {
   gap: 2px;
-  margin-top: 0.35rem;
+  margin-top: 2px;
 }
 
 .touch .hud-slots li {
   flex: 1;
   justify-content: center;
-  height: 40px;
+  height: calc(40 * var(--u));
   padding: 0;
   pointer-events: auto;
   touch-action: none;
 }
 
 .touch .hud-slots .weapon-icon {
-  height: 0.95rem;
+  height: calc(15 * var(--u));
 }
 
 .touch .status-chip {
-  bottom: calc(var(--safe-bottom) + 6.2rem);
+  bottom: calc(var(--safe-bottom) + 100 * var(--u));
 }
 
 .touch .score-hud {
@@ -1762,6 +1782,105 @@ body:has(.touch) {
 
 .touch .death-screen {
   padding-bottom: 6vh;
+}
+
+/* Small phones, or a browser that keeps its bars on screen. */
+@media (max-width: 639px), (max-height: 309px) {
+  .touch {
+    --u: 0.86px;
+  }
+}
+
+@media (min-width: 700px) and (min-height: 600px) {
+  .touch {
+    --u: 1.2px;
+    --lift: 9vh;
+  }
+}
+
+@media (min-width: 1000px) and (min-height: 600px) {
+  .touch {
+    --u: 1.4px;
+  }
+}
+
+.touch:has(.layout-editor) .menu-overlay {
+  visibility: hidden;
+}
+
+.layout-editor {
+  position: absolute;
+  inset: 0;
+  z-index: 46;
+  background: rgba(4, 7, 15, 0.45);
+  touch-action: none;
+}
+
+.layout-editor .touch-selected {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.layout-hud {
+  position: absolute;
+  left: calc(50% - 132 * var(--u));
+  bottom: calc(var(--safe-bottom) - 0.4rem);
+  display: grid;
+  place-items: center;
+  width: calc(264 * var(--u));
+  height: calc(90 * var(--u));
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+  border: 2px dashed rgba(241, 245, 251, 0.3);
+}
+
+.layout-panel {
+  position: absolute;
+  top: max(0.7rem, env(safe-area-inset-top));
+  left: 50%;
+  width: min(20rem, 50%);
+  padding: 0.6rem 0.8rem;
+  translate: -50% 0;
+  background: rgba(7, 11, 21, 0.92);
+}
+
+.layout-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.layout-panel-head strong {
+  flex: 1;
+}
+
+.layout-panel-head button {
+  padding: 0.5rem 0.7rem;
+  font-size: 0.9rem;
+}
+
+.layout-panel-head button:last-child,
+.layout-panel-head button:last-child:hover {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+.layout-panel .setting {
+  grid-template-columns: 4.5rem 1fr 3rem;
+  gap: 0.5rem;
+  min-height: 2.2rem;
+}
+
+.layout-panel p {
+  margin: 0.1rem 0 0;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+@media (max-height: 309px) {
+  .layout-panel p {
+    display: none;
+  }
 }
 
 .rotate-hint {
