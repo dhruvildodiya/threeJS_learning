@@ -144,6 +144,43 @@ mouse("mousedown", 0);
 assert.equal(input.consumeWeaponInput().fireJustPressed, true);
 mouse("mouseup", 0);
 
+// Aiming: held by default, or opened and closed by taps
+const isAimingNow = () => input.consumeWeaponInput().aimHeld;
+const click = () => {
+  mouse("mousedown", 2);
+  mouse("mouseup", 2);
+};
+mouse("mousedown", 2);
+assert.equal(isAimingNow(), true);
+mouse("mouseup", 2);
+assert.equal(isAimingNow(), false, "Holding is still the default");
+input.setTapToAim(true);
+mouse("mousedown", 2);
+assert.equal(isAimingNow(), true, "Opens on the press");
+mouse("mouseup", 2);
+assert.equal(isAimingNow(), true, "A tap keeps the scope open");
+click();
+assert.equal(isAimingNow(), false, "A second tap closes it");
+click();
+tap("ShiftLeft");
+assert.equal(isAimingNow(), false, "Sprinting closes it");
+click();
+input.releaseAim();
+assert.equal(isAimingNow(), false, "Dying closes it");
+click();
+page.exitPointerLock();
+click();
+page.pointerLockElement = canvas;
+listeners.get("pointerlockchange")!({});
+assert.equal(isAimingNow(), false, "Pausing closes it, clicks in menus do not count");
+input.setBindings({ ...DEFAULT_BINDINGS, aim: "KeyQ" });
+tap("KeyQ");
+assert.equal(isAimingNow(), true, "Works on another key");
+input.setTapToAim(false);
+assert.equal(isAimingNow(), false, "Back to holding");
+input.setBindings(DEFAULT_BINDINGS);
+console.log("ALL AIM TESTS PASSED");
+
 // --- Touch controls --------------------------------------------------------
 let isPlaying = true;
 const phone = new InputManager(canvas as never, (locked: boolean) => {
@@ -266,6 +303,8 @@ const odd = parseSettings({
 });
 assert.equal(odd.fieldOfView, 120);
 assert.equal(odd.crosshair.color, "white");
+assert.equal(old.tapToAim, false);
+assert.equal(parseSettings({ tapToAim: true }).tapToAim, true);
 assert.deepEqual(old.gyro, { mode: "off", sensitivity: 1.5, isInverted: false });
 assert.deepEqual(
   parseSettings({ gyro: { mode: "scoped", sensitivity: 99, isInverted: true } }).gyro,

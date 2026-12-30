@@ -71,6 +71,9 @@ export class InputManager {
    */
   private sprintLatched = false;
   private sprintDownAtMs = 0;
+  private tapToAim = false;
+  /** The scope was opened by a tap and stays open without the key. */
+  private aimLatched = false;
   private lastWheelAtMs = 0;
   private onPointerLockChangeCallback?: (locked: boolean) => void;
   private isDisposed = false;
@@ -128,6 +131,16 @@ export class InputManager {
 
   setBindings(bindings: KeyBindings): void {
     this.bindings = bindings;
+  }
+
+  setTapToAim(tapToAim: boolean): void {
+    this.tapToAim = tapToAim;
+    this.aimLatched = false;
+  }
+
+  /** Closes a scope opened by a tap. */
+  releaseAim(): void {
+    this.aimLatched = false;
   }
 
   setTouchMode(isTouchMode: boolean): void {
@@ -227,7 +240,9 @@ export class InputManager {
     const state: WeaponInputState = {
       fireHeld: this.isHeld("fire"),
       fireJustPressed: this.fireJustPressed,
-      aimHeld: this.isHeld("aim"),
+      aimHeld: this.tapToAim
+        ? this.aimLatched || this.touchHeld.has("aim")
+        : this.isHeld("aim"),
       reloadRequested: this.reloadRequested,
     };
     this.fireJustPressed = false;
@@ -291,6 +306,10 @@ export class InputManager {
       this.jumpQueued = this.pointerLocked;
     } else if (code === bindings.sprint) {
       this.sprintDownAtMs = timeStamp;
+      this.aimLatched = false;
+    } else if (code === bindings.aim) {
+      this.aimLatched =
+        this.tapToAim && this.pointerLocked && !this.aimLatched;
     } else if (code === bindings.crouch) {
       this.sprintLatched = false;
     } else if (code === bindings.fire) {
@@ -340,6 +359,7 @@ export class InputManager {
     this.pressedKeys.clear();
     this.jumpQueued = false;
     this.sprintLatched = false;
+    this.aimLatched = false;
     this.fireJustPressed = false;
     this.reloadRequested = false;
   };
@@ -355,6 +375,7 @@ export class InputManager {
       this.pressedKeys.clear();
       this.jumpQueued = false;
       this.sprintLatched = false;
+      this.aimLatched = false;
       this.mouseDeltaX = 0;
       this.mouseDeltaY = 0;
       this.fireJustPressed = false;

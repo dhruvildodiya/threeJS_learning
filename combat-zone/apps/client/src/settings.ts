@@ -38,6 +38,8 @@ export interface GameSettings {
   readonly sensitivity: number;
   /** Multiplies the sensitivity while aiming down sights. */
   readonly aimSensitivity: number;
+  /** The aim key opens and closes the scope instead of being held. PC only. */
+  readonly tapToAim: boolean;
   /** Horizontal degrees on a 16:9 screen, the number players know. */
   readonly fieldOfView: number;
   readonly volume: number;
@@ -84,6 +86,7 @@ export function parseSettings(raw: Record<string, unknown>): GameSettings {
       SETTING_RANGES.aimSensitivity,
       1
     ),
+    tapToAim: raw.tapToAim === true,
     fieldOfView: inRange(raw.fieldOfView, SETTING_RANGES.fieldOfView, 92),
     volume: inRange(raw.volume, SETTING_RANGES.volume, 0.7),
     graphics: raw.graphics === "low" ? "low" : "high",

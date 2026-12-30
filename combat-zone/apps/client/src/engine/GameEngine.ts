@@ -435,6 +435,7 @@ export class GameEngine {
     this.fpsCamera?.setAimSensitivity(settings.aimSensitivity);
     this.fpsCamera?.setFieldOfView(settings.fieldOfView);
     this.inputManager?.setBindings(settings.bindings);
+    this.inputManager?.setTapToAim(settings.tapToAim);
     this.weaponAudio.setMasterVolume(settings.volume);
     this.frameRenderer.setQuality(settings.graphics);
     this.nightSky.setMotesVisible(settings.graphics === "high");
@@ -972,6 +973,7 @@ export class GameEngine {
         if (!isAlive) {
           this.inputManager.consumeWeaponSlotRequest();
           this.inputManager.consumeWeaponInput();
+          this.inputManager.releaseAim();
           this.inputManager.consumeMouseDelta();
           this.fpsCamera.updateRecoil(deltaSeconds);
           this.updateZoom(null, 0, deltaSeconds);

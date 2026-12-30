@@ -114,6 +114,22 @@ function GameTab({
         shown={`${Math.round(settings.aimSensitivity * 100)}%`}
         onChange={(aimSensitivity) => change({ aimSensitivity })}
       />
+      {/* Phones have this next to their other button settings. */}
+      {!isTouch && (
+        <Choice label="Scope">
+          {[false, true].map((tapToAim) => (
+            <button
+              key={String(tapToAim)}
+              type="button"
+              className="secondary"
+              aria-pressed={settings.tapToAim === tapToAim}
+              onClick={() => change({ tapToAim })}
+            >
+              {tapToAim ? "Tap" : "Hold"}
+            </button>
+          ))}
+        </Choice>
+      )}
       <Slider
         label="Field of view"
         range={SETTING_RANGES.fieldOfView}
