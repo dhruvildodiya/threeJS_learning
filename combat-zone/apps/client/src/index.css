@@ -1742,10 +1742,22 @@ body:has(.touch) {
 }
 
 /* The thumbs own both corners, so health and weapons move between them. */
+.touch .hud-box {
+  --diameter: calc(264 * var(--u) * var(--scale, 1));
+  --tall: calc((88 * var(--u) + 2px) * var(--scale, 1));
+  position: absolute;
+  left: calc(50% - 132 * var(--u));
+  bottom: calc(var(--safe-bottom) - 0.4rem);
+  width: calc(264 * var(--u));
+  height: calc(88 * var(--u) + 2px);
+  scale: var(--scale, 1);
+  opacity: var(--touch-opacity, 1);
+}
+
 .touch .hud-health {
   z-index: 1;
-  left: calc(50% - 124 * var(--u));
-  bottom: calc(var(--safe-bottom) + 45 * var(--u));
+  left: calc(8 * var(--u));
+  bottom: calc(45 * var(--u) + 0.4rem);
   width: calc(120 * var(--u));
 }
 
@@ -1760,10 +1772,7 @@ body:has(.touch) {
 }
 
 .touch .hud-weapon {
-  right: auto;
-  left: calc(50% - 132 * var(--u));
-  bottom: calc(var(--safe-bottom) - 0.4rem);
-  width: calc(264 * var(--u));
+  inset: auto 0 0;
 }
 
 /* The gun is right behind these numbers. */
@@ -1880,21 +1889,13 @@ body:has(.touch) {
   outline-offset: 3px;
 }
 
-.layout-hud {
-  position: absolute;
-  left: calc(50% - 132 * var(--u));
-  bottom: calc(var(--safe-bottom) - 0.4rem);
-  display: grid;
-  place-items: center;
-  width: calc(264 * var(--u));
-  height: calc(90 * var(--u));
-  font-size: 0.85rem;
-  color: var(--ink-soft);
-  border: 2px dashed rgba(241, 245, 251, 0.3);
+/* From the bottom up: the big parts, the panel, the buttons. */
+.layout-panel,
+.layout-editor .touch-button {
+  z-index: 1;
 }
 
-/* Under the buttons, which stay easy to grab on top of it. */
-.layout-map {
+.layout-part {
   z-index: auto;
   pointer-events: auto;
   display: grid;
@@ -1918,6 +1919,11 @@ body:has(.touch) {
 .layout-panel-low {
   top: auto;
   bottom: max(0.7rem, env(safe-area-inset-bottom));
+}
+
+.layout-panel-middle {
+  top: 50%;
+  translate: -50% -50%;
 }
 
 .layout-panel-head {

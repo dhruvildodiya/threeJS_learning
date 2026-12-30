@@ -1093,6 +1093,7 @@ export function ArenaViewport({
           onSelectWeapon={
             isTouch ? (slot) => getTouchInput()?.selectWeapon(slot) : undefined
           }
+          layout={isTouch ? settings.touchLayout : null}
         />
       )}
 

@@ -207,7 +207,7 @@ function ButtonsTab({
         className="secondary"
         onClick={() => setIsEditing(true)}
       >
-        {hasMap ? "Move buttons and map" : "Move and resize buttons"}
+        Move, resize and fade controls
       </button>
       <Choice label="Scope button">
         {[false, true].map((holdToAim) => (

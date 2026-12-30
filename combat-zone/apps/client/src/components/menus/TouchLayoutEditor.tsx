@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   DEFAULT_TOUCH_LAYOUT,
@@ -21,6 +21,12 @@ export interface TouchLayoutEditorProps {
   readonly onDone: () => void;
 }
 
+/** The big parts, which could hide the panel or be hidden by it. */
+const BIG_PARTS = ["map", "guns"] as const;
+const PANEL_SPOTS = ["top", "low", "middle"] as const;
+/** From the edge of the screen, in pixels. */
+const PANEL_MARGIN = 11;
+
 /** The real buttons and map on the real screen, to drag wherever the thumbs are. */
 export function TouchLayoutEditor({
   layout,
@@ -33,6 +39,9 @@ export function TouchLayoutEditor({
   const [selected, setSelected] = useState<TouchPartId>("fire");
   const [beforeReset, setBeforeReset] = useState<TouchLayout | null>(null);
   const screenRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const [panelSpot, setPanelSpot] =
+    useState<(typeof PANEL_SPOTS)[number]>("top");
 
   const preview = (next: TouchLayout) => {
     latest.current = next;
@@ -71,14 +80,15 @@ export function TouchLayoutEditor({
     if (!area || !button) {
       return;
     }
-    const share = (value: number, length: number) => {
-      const half = button.offsetWidth / 2 / length;
+    const size = button.getBoundingClientRect();
+    const share = (value: number, own: number, length: number) => {
+      const half = own / 2 / length;
       return Math.max(half, Math.min(1 - half, value / length));
     };
     preview(
       withPlace(id, {
-        x: share(centerX - area.left, area.width),
-        y: share(centerY - area.top, area.height),
+        x: share(centerX - area.left, size.width, area.width),
+        y: share(centerY - area.top, size.height, area.height),
         scale: placeOf(id).scale,
       })
     );
@@ -92,16 +102,47 @@ export function TouchLayoutEditor({
     const previous = latest.current;
     apply({
       ...previous,
-      opacity: DEFAULT_TOUCH_LAYOUT.opacity,
       places: DEFAULT_TOUCH_LAYOUT.places,
+      opacities: DEFAULT_TOUCH_LAYOUT.opacities,
     });
     setBeforeReset(previous);
   };
 
-  // The map is big enough to cover "Done", so the panel makes way for it.
-  const map = hasMap ? draft.places.map : undefined;
-  const isPanelLow =
-    map !== undefined && map.y < 0.5 && map.x > 0.15 && map.x < 0.85;
+  // The panel makes way for the big parts: it goes where it covers them least.
+  useLayoutEffect(() => {
+    const area = screenRef.current?.getBoundingClientRect();
+    const panel = panelRef.current?.getBoundingClientRect();
+    if (!area || !panel) {
+      return;
+    }
+    const tops = {
+      top: PANEL_MARGIN,
+      low: area.height - panel.height - PANEL_MARGIN,
+      middle: (area.height - panel.height) / 2,
+    };
+    const covered = (spot: (typeof PANEL_SPOTS)[number]) => {
+      const top = area.top + tops[spot];
+      let sum = 0;
+      for (const id of BIG_PARTS) {
+        const part = screenRef.current
+          ?.querySelector(`.touch-${id}`)
+          ?.getBoundingClientRect();
+        if (part) {
+          const wide =
+            Math.min(panel.right, part.right) - Math.max(panel.left, part.left);
+          const high =
+            Math.min(top + panel.height, part.bottom) - Math.max(top, part.top);
+          sum += Math.max(0, wide) * Math.max(0, high);
+        }
+      }
+      return sum;
+    };
+    setPanelSpot(
+      PANEL_SPOTS.reduce((best, spot) =>
+        covered(spot) < covered(best) ? spot : best
+      )
+    );
+  }, [draft, hasMap]);
 
   // Outside the menu, which hides while the buttons are being placed.
   const host = document.querySelector(".app-shell") ?? document.body;
@@ -112,12 +153,11 @@ export function TouchLayoutEditor({
       role="dialog"
       aria-label="Button layout"
     >
-      <div className="layout-hud">Health and weapons</div>
       <div className="touch-stick">
         <div />
       </div>
 
-      <div className={isPanelLow ? "layout-panel layout-panel-low" : "layout-panel"}>
+      <div ref={panelRef} className={`layout-panel layout-panel-${panelSpot}`}>
         <div className="layout-panel-head">
           <strong>{TOUCH_PARTS[selected]}</strong>
           <button type="button" className="secondary" onClick={reset}>
@@ -139,11 +179,16 @@ export function TouchLayoutEditor({
         <Slider
           label="Visibility"
           range={TOUCH_LAYOUT_RANGES.opacity}
-          value={draft.opacity}
-          shown={`${Math.round(draft.opacity * 100)}%`}
-          onChange={(opacity) => apply({ ...latest.current, opacity })}
+          value={draft.opacities[selected] ?? 1}
+          shown={`${Math.round((draft.opacities[selected] ?? 1) * 100)}%`}
+          onChange={(opacity) =>
+            apply({
+              ...latest.current,
+              opacities: { ...latest.current.opacities, [selected]: opacity },
+            })
+          }
         />
-        <p>Drag anything to move it. Tap it to change its size.</p>
+        <p>Drag anything to move it. Tap it to resize or fade it.</p>
       </div>
 
       {(Object.keys(TOUCH_PARTS) as TouchPartId[])
@@ -216,14 +261,15 @@ function EditablePart({
     },
   });
   const className = isSelected ? "touch-selected" : "";
-  if (id === "map") {
+  if (id === "map" || id === "guns") {
+    const look = id === "map" ? "mini-map" : "hud-box";
     return (
       <div
-        className={`mini-map touch-map layout-map ${className}`}
+        className={`${look} touch-${id} layout-part ${className}`}
         style={placeStyle(id, layout)}
         {...drag}
       >
-        Map
+        {id === "map" ? "Map" : TOUCH_PARTS.guns}
       </div>
     );
   }

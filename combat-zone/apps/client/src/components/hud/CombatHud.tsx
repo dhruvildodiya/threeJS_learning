@@ -1,5 +1,7 @@
 import type { WeaponManagerSnapshot } from "../../weapons/WeaponManager";
 import { keyLabel, type KeyBindings } from "../../player/keyBindings";
+import type { TouchLayout } from "../../touchLayout";
+import { placeStyle } from "./placeStyle";
 import { WeaponIcon } from "./WeaponIcon";
 
 const LOW_HEALTH_PERCENT = 30;
@@ -12,6 +14,8 @@ export interface CombatHudProps {
   readonly bindings: KeyBindings;
   /** Makes the weapon list tappable, for touch screens. */
   readonly onSelectWeapon?: (slot: number) => void;
+  /** Touch screens only: where the player put health and guns. */
+  readonly layout: TouchLayout | null;
 }
 
 export function isLowOnAmmo(
@@ -30,13 +34,14 @@ export function CombatHud({
   weapons,
   bindings,
   onSelectWeapon,
+  layout,
 }: CombatHudProps) {
   const isHurt = healthPercent <= LOW_HEALTH_PERCENT;
   const equipped = weapons?.equipped ?? null;
   const isLowAmmo = equipped !== null && isLowOnAmmo(equipped);
 
-  return (
-    <div className="combat-hud">
+  const box = (
+    <>
       <div className="hud-health" aria-label="Health">
         <strong className={isHurt ? "hud-danger" : undefined}>
           {Math.ceil(health)}
@@ -81,6 +86,18 @@ export function CombatHud({
             ))}
           </ol>
         </div>
+      )}
+    </>
+  );
+
+  return (
+    <div className="combat-hud">
+      {layout ? (
+        <div className="hud-box" style={placeStyle("guns", layout)}>
+          {box}
+        </div>
+      ) : (
+        box
       )}
 
       {equipped?.isReloading ? (

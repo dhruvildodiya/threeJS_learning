@@ -11,8 +11,12 @@ export const TOUCH_BUTTONS = {
 
 export type TouchButtonId = keyof typeof TOUCH_BUTTONS;
 
-/** Everything a player can place; the map comes first, so buttons lie on top. */
-export const TOUCH_PARTS = { map: "Mini-map", ...TOUCH_BUTTONS } as const;
+/** Everything a player can place; the big ones come first, so buttons lie on top. */
+export const TOUCH_PARTS = {
+  map: "Mini-map",
+  guns: "Health and guns",
+  ...TOUCH_BUTTONS,
+} as const;
 
 export type TouchPartId = keyof typeof TOUCH_PARTS;
 
@@ -24,12 +28,13 @@ export interface TouchPlace {
 }
 
 export interface TouchLayout {
-  readonly opacity: number;
   readonly hasLeftFire: boolean;
   /** Aims only while the button is down, instead of on until the next tap. */
   readonly holdToAim: boolean;
   /** What the player moved or resized; the rest keeps its usual spot. */
   readonly places: Readonly<Partial<Record<TouchPartId, TouchPlace>>>;
+  /** What the player made fainter; the rest is fully visible. */
+  readonly opacities: Readonly<Partial<Record<TouchPartId, number>>>;
 }
 
 export const TOUCH_LAYOUT_RANGES = {
@@ -39,10 +44,10 @@ export const TOUCH_LAYOUT_RANGES = {
 } as const;
 
 export const DEFAULT_TOUCH_LAYOUT: TouchLayout = {
-  opacity: 1,
   hasLeftFire: false,
   holdToAim: false,
   places: {},
+  opacities: {},
 };
 
 function isNumber(value: unknown): value is number {
@@ -68,21 +73,26 @@ function parsePlace(raw: unknown): TouchPlace | null {
 
 /** Fills in whatever is missing or broken in a saved layout. */
 export function parseTouchLayout(raw: unknown): TouchLayout {
-  const saved = (raw ?? {}) as Partial<TouchLayout>;
+  const saved = (raw ?? {}) as Partial<TouchLayout> & { opacity?: unknown };
   const { min, max } = TOUCH_LAYOUT_RANGES.opacity;
   const places: Partial<Record<TouchPartId, TouchPlace>> = {};
+  const opacities: Partial<Record<TouchPartId, number>> = {};
   for (const id of Object.keys(TOUCH_PARTS) as TouchPartId[]) {
     const place = parsePlace(saved.places?.[id]);
     if (place) {
       places[id] = place;
     }
+    // Older layouts had one value for all, which never faded the guns.
+    const shared = id === "guns" ? undefined : saved.opacity;
+    const opacity = saved.opacities ? saved.opacities[id] : shared;
+    if (isNumber(opacity) && opacity < max) {
+      opacities[id] = clamp(opacity, min, max);
+    }
   }
   return {
-    opacity: isNumber(saved.opacity)
-      ? clamp(saved.opacity, min, max)
-      : DEFAULT_TOUCH_LAYOUT.opacity,
     hasLeftFire: saved.hasLeftFire === true,
     holdToAim: saved.holdToAim === true,
     places,
+    opacities,
   };
 }

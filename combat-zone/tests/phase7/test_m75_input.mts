@@ -312,14 +312,13 @@ assert.deepEqual(
 );
 assert.equal(parseSettings({ gyro: { mode: "toString" } }).gyro.mode, "off");
 assert.deepEqual(old.touchLayout, {
-  opacity: 1,
   hasLeftFire: false,
   holdToAim: false,
   places: {},
+  opacities: {},
 });
 const moved = parseSettings({
   touchLayout: {
-    opacity: 0,
     hasLeftFire: true,
     holdToAim: true,
     places: {
@@ -328,19 +327,33 @@ const moved = parseSettings({
       map: { x: 0.9, y: 0.2, scale: 1.4 },
       aim: { x: "left", y: 0.5, scale: 1 },
       grenade: { x: 0.5, y: 0.5, scale: 1 },
+      guns: { x: 0.3, y: 0.9, scale: 0.8 },
     },
+    opacities: { fire: 0, guns: 0.5, jump: 1, aim: "faint", grenade: 0.5 },
   },
 }).touchLayout;
 assert.deepEqual(moved, {
-  opacity: 0.2,
   hasLeftFire: true,
   holdToAim: true,
   places: {
     fire: { x: 0.8, y: 0.7, scale: 1.2 },
     jump: { x: 1, y: 0, scale: 1.6 },
     map: { x: 0.9, y: 0.2, scale: 1.4 },
+    guns: { x: 0.3, y: 0.9, scale: 0.8 },
   },
+  opacities: { fire: 0.2, guns: 0.5 },
 });
+// Older layouts had one visibility for everything but the guns.
+const faded = parseSettings({ touchLayout: { opacity: 0.4 } }).touchLayout;
+assert.equal(faded.opacities.fire, 0.4);
+assert.equal(faded.opacities.map, 0.4);
+assert.equal(faded.opacities.guns, undefined);
+assert.deepEqual(
+  parseSettings({ touchLayout: { ...faded, opacities: { jump: 0.6 } } })
+    .touchLayout.opacities,
+  { jump: 0.6 },
+  "Each part then has its own"
+);
 for (const broken of [null, "x", { places: 3 }, { places: { fire: null } }]) {
   assert.deepEqual(
     parseSettings({ touchLayout: broken }).touchLayout,
