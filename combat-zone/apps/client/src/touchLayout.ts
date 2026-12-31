@@ -31,6 +31,9 @@ export interface TouchLayout {
   readonly hasLeftFire: boolean;
   /** Aims only while the button is down, instead of on until the next tap. */
   readonly holdToAim: boolean;
+  /** How much sliding on these buttons turns the view, compared to the rest of
+   *  the screen; 0 keeps the aim still. */
+  readonly dragSpeeds: { readonly fire: number; readonly aim: number };
   /** What the player moved or resized; the rest keeps its usual spot. */
   readonly places: Readonly<Partial<Record<TouchPartId, TouchPlace>>>;
   /** What the player made fainter; the rest is fully visible. */
@@ -41,11 +44,13 @@ export const TOUCH_LAYOUT_RANGES = {
   /** Never invisible: a lost button is hard to find again. */
   opacity: { min: 0.2, max: 1, step: 0.05 },
   scale: { min: 0.7, max: 1.6, step: 0.05 },
+  dragSpeed: { min: 0, max: 2, step: 0.1 },
 } as const;
 
 export const DEFAULT_TOUCH_LAYOUT: TouchLayout = {
   hasLeftFire: false,
   holdToAim: false,
+  dragSpeeds: { fire: 1, aim: 1 },
   places: {},
   opacities: {},
 };
@@ -56,6 +61,11 @@ function isNumber(value: unknown): value is number {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+function parseDragSpeed(raw: unknown): number {
+  const { min, max } = TOUCH_LAYOUT_RANGES.dragSpeed;
+  return isNumber(raw) ? clamp(raw, min, max) : 1;
 }
 
 function parsePlace(raw: unknown): TouchPlace | null {
@@ -92,6 +102,10 @@ export function parseTouchLayout(raw: unknown): TouchLayout {
   return {
     hasLeftFire: saved.hasLeftFire === true,
     holdToAim: saved.holdToAim === true,
+    dragSpeeds: {
+      fire: parseDragSpeed(saved.dragSpeeds?.fire),
+      aim: parseDragSpeed(saved.dragSpeeds?.aim),
+    },
     places,
     opacities,
   };

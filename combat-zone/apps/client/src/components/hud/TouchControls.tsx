@@ -71,6 +71,11 @@ export function TouchControls({
   const look = (_x: number, _y: number, dx: number, dy: number) =>
     getInput()?.look(dx, dy);
   const lookDrag = useDrag({ onMove: look });
+  const lookAtSpeed =
+    (speed: number): DragHandlers["onMove"] =>
+    (_x, _y, dx, dy) =>
+      getInput()?.look(dx * speed, dy * speed);
+  const lookFromFire = lookAtSpeed(layout.dragSpeeds.fire);
   // With two fire buttons, letting go of one must not stop the other.
   const heldFire = useRef(new Set<TouchButtonId>());
   const pressFire = (id: TouchButtonId) => {
@@ -106,7 +111,7 @@ export function TouchControls({
               layout={layout}
               onPress={() => pressFire("fire")}
               onRelease={() => releaseFire("fire")}
-              onDrag={look}
+              onDrag={lookFromFire}
             />
             {layout.hasLeftFire && (
               <HoldButton
@@ -114,7 +119,7 @@ export function TouchControls({
                 layout={layout}
                 onPress={() => pressFire("fire-left")}
                 onRelease={() => releaseFire("fire-left")}
-                onDrag={look}
+                onDrag={lookFromFire}
               />
             )}
             <ToggleButton
@@ -125,7 +130,7 @@ export function TouchControls({
               onRelease={
                 layout.holdToAim ? () => setIsAiming(false) : undefined
               }
-              onDrag={look}
+              onDrag={lookAtSpeed(layout.dragSpeeds.aim)}
             />
             <HoldButton
               id="jump"

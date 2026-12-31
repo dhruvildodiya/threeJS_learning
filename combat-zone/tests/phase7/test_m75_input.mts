@@ -314,6 +314,7 @@ assert.equal(parseSettings({ gyro: { mode: "toString" } }).gyro.mode, "off");
 assert.deepEqual(old.touchLayout, {
   hasLeftFire: false,
   holdToAim: false,
+  dragSpeeds: { fire: 1, aim: 1 },
   places: {},
   opacities: {},
 });
@@ -321,6 +322,7 @@ const moved = parseSettings({
   touchLayout: {
     hasLeftFire: true,
     holdToAim: true,
+    dragSpeeds: { fire: 0, aim: 50 },
     places: {
       fire: { x: 0.8, y: 0.7, scale: 1.2 },
       jump: { x: 7, y: -1, scale: 90 },
@@ -335,6 +337,7 @@ const moved = parseSettings({
 assert.deepEqual(moved, {
   hasLeftFire: true,
   holdToAim: true,
+  dragSpeeds: { fire: 0, aim: 2 },
   places: {
     fire: { x: 0.8, y: 0.7, scale: 1.2 },
     jump: { x: 1, y: 0, scale: 1.6 },
@@ -354,7 +357,7 @@ assert.deepEqual(
   { jump: 0.6 },
   "Each part then has its own"
 );
-for (const broken of [null, "x", { places: 3 }, { places: { fire: null } }]) {
+for (const broken of [null, "x", { places: 3 }, { places: { fire: null } }, { dragSpeeds: { fire: "fast" } }]) {
   assert.deepEqual(
     parseSettings({ touchLayout: broken }).touchLayout,
     old.touchLayout

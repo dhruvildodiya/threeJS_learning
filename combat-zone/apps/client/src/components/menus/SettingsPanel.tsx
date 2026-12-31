@@ -7,7 +7,7 @@ import {
   type GameSettings,
 } from "../../settings";
 import { useIsTouch } from "../../touch";
-import type { TouchLayout } from "../../touchLayout";
+import { TOUCH_LAYOUT_RANGES, type TouchLayout } from "../../touchLayout";
 import { Crosshair } from "../hud/Crosshair";
 import { Choice } from "./Choice";
 import { toggleFullscreen, useIsFullscreen } from "./fullscreen";
@@ -31,6 +31,11 @@ const TABS = {
 type Tab = keyof typeof TABS;
 const PC_TABS: readonly Tab[] = ["game", "crosshair", "keys"];
 const TOUCH_TABS: readonly Tab[] = ["game", "crosshair", "buttons", "gyro"];
+
+const DRAG_LABELS = {
+  fire: "Drag on Fire",
+  aim: "Drag on Scope",
+} as const;
 
 const SHAPE_LABELS: Readonly<Record<CrosshairSettings["shape"], string>> = {
   cross: "Cross",
@@ -237,6 +242,29 @@ function ButtonsTab({
       </Choice>
       <p className="menu-hint">
         A second fire button lets one thumb shoot while the other aims.
+      </p>
+      {(["fire", "aim"] as const).map((id) => (
+        <Slider
+          key={id}
+          label={DRAG_LABELS[id]}
+          range={TOUCH_LAYOUT_RANGES.dragSpeed}
+          value={layout.dragSpeeds[id]}
+          shown={
+            layout.dragSpeeds[id] === 0
+              ? "Off"
+              : `${Math.round(layout.dragSpeeds[id] * 100)}%`
+          }
+          onChange={(speed) =>
+            onChange({
+              ...layout,
+              dragSpeeds: { ...layout.dragSpeeds, [id]: speed },
+            })
+          }
+        />
+      ))}
+      <p className="menu-hint">
+        How fast your aim moves when you drag on these buttons. All the way left
+        switches it off.
       </p>
       {isEditing && (
         <TouchLayoutEditor
