@@ -11,6 +11,8 @@ export interface CharacterStance {
   readonly pitch: number;
   readonly isGrounded: boolean;
   readonly isCrouching: boolean;
+  /** Leaning: -1 fully left, 1 fully right. */
+  readonly peek: number;
   readonly isAlive: boolean;
   /** 0 to 1 through a reload, or null. */
   readonly reloadProgress: number | null;
@@ -36,6 +38,11 @@ const STEP_OFFSETS: Readonly<Record<LoopName, number>> = {
 const FOOT_HEIGHT = 0.023;
 const CROUCH_DROP = 0.45;
 const CROUCH_LEAN = 0.5;
+/** Metres the hips go along with a full lean; the feet stay where they are. */
+const PEEK_HIPS = 0.2;
+/** Radians the back bends sideways, standing and crouched. */
+const PEEK_BEND = 0.78;
+const PEEK_BEND_CROUCHED = 0.58;
 /** Chest turned a little to the right, left shoulder ahead. */
 const STANCE_YAW = -0.42;
 /** Ankle to the palm of a closed hand. */
@@ -453,6 +460,7 @@ export class CharacterRig {
   }
 
   private poseLegs(stance: CharacterStance, alive: number): void {
+    const peek = stance.peek * alive;
     const { body, footL, footR } = this;
     const air = this.air * alive;
     const crouch = this.crouch * alive;
@@ -466,6 +474,9 @@ export class CharacterRig {
     body.position.y -=
       CROUCH_DROP * crouch * (1 - air * 0.35) + this.landing * alive * 0.14 * (1 - crouch * 0.6);
     body.position.z -= crouch * 0.05;
+    // To the side of the view, also while the hips are turned.
+    body.position.x -= PEEK_HIPS * peek * Math.cos(this.hipYaw);
+    body.position.z -= PEEK_HIPS * peek * Math.sin(this.hipYaw);
 
     // Sneaking keeps the feet low.
     for (const foot of [footL, footR]) {
@@ -489,7 +500,7 @@ export class CharacterRig {
       this.turnFoot(footR, air * (0.3 - legsUp * 0.1));
     }
 
-    if (crouch > 0.001 || air > 0.001 || this.landing > 0.001) {
+    if (crouch > 0.001 || air > 0.001 || this.landing > 0.001 || peek !== 0) {
       this.reachLeg(this.legL, footL);
       this.reachLeg(this.legR, footR);
     }
@@ -537,6 +548,8 @@ export class CharacterRig {
     const lean = crouch * CROUCH_LEAN + this.air * alive * 0.1 + this.landing * alive * 0.12;
     const bend = lean - pitch * 0.55 - this.kick * alive * 0.11;
     const flinch = this.flinch * alive * 0.5;
+    const sideways =
+      stance.peek * alive * (PEEK_BEND + (PEEK_BEND_CROUCHED - PEEK_BEND) * crouch);
     for (const [bone, share] of [
       [abdomen, 0.3],
       [torso, 0.4],
@@ -546,6 +559,7 @@ export class CharacterRig {
       this.q4
         .premultiply(this.q1.setFromAxisAngle(X, bend * share))
         .premultiply(this.q1.setFromAxisAngle(Y, twist * share))
+        .premultiply(this.q1.setFromAxisAngle(Z, sideways * share))
         .premultiply(this.q1.setFromAxisAngle(this.flinchAxis, flinch * share));
       this.setRotation(bone, this.q4, 1);
     }
@@ -554,6 +568,7 @@ export class CharacterRig {
     this.q4
       .setFromAxisAngle(X, -pitch * 0.9 + this.landing * 0.15)
       .multiply(this.restHead)
+      .premultiply(this.q1.setFromAxisAngle(Z, sideways * 0.5))
       .premultiply(this.q1.setFromAxisAngle(this.flinchAxis, flinch * 1.3));
     this.setRotation(this.head, this.q4, alive);
   }
@@ -573,14 +588,18 @@ export class CharacterRig {
     this.gunRotation
       .setFromAxisAngle(X, -stance.pitch + this.swap * 0.8 - tilt * 0.3 - this.kick * 0.2)
       .multiply(this.q1.setFromAxisAngle(Y, tilt * 0.3))
-      .multiply(this.q1.setFromAxisAngle(Z, tilt * 0.55));
+      .multiply(this.q1.setFromAxisAngle(Z, tilt * 0.55 + stance.peek * alive * 0.3));
     this.armL.upper.getWorldPosition(this.v1);
     this.armR.upper.getWorldPosition(this.v2);
     this.v1.lerp(this.v2, 0.62);
     this.model.worldToLocal(this.v1);
     this.v2.set(0, -0.09 - tilt * 0.03 + tug * 0.03, grip.reach - this.kick * 0.075 - tilt * 0.03);
     this.v2.applyQuaternion(this.q1.setFromAxisAngle(X, -stance.pitch));
-    this.v1.x = this.v1.x * 0.5 - 0.035;
+    // Leaning takes the gun along; other sway of the chest only half.
+    this.spine[2].getWorldPosition(this.v3);
+    this.model.worldToLocal(this.v3);
+    const aside = this.v3.x * Math.min(1, Math.abs(stance.peek) * 4) * alive;
+    this.v1.x = (this.v1.x - aside) * 0.5 - 0.035 + aside;
     this.v1.add(this.v2);
     this.v1.y -= this.swap * 0.16;
     this.gunPosition.copy(this.v1);

@@ -1,5 +1,6 @@
 import {
   COMBAT_CONFIG,
+  depthBelowTop,
   GAME_CONFIG,
   type WeaponDefinition,
   type WeaponId,
@@ -13,7 +14,12 @@ import type { PhysicsWorld } from "../physics/PhysicsWorld";
 import type { PelletShotResult } from "../weapons/WeaponShooter";
 import type { ArenaPaths, Point } from "./ArenaPaths";
 import { BOT_SKILLS, type BotLevel } from "./botSkill";
-import { PracticeBot, type BotShot, type BotTarget } from "./PracticeBot";
+import {
+  castFromBot,
+  PracticeBot,
+  type BotShot,
+  type BotTarget,
+} from "./PracticeBot";
 
 const BOTS = [
   { name: "Bot Viper", characterId: 0 },
@@ -214,11 +220,13 @@ export class BotMatch {
         yaw + (Math.cos(angle) * radius) / Math.max(0.2, Math.cos(pitch)),
         pitch + Math.sin(angle) * radius
       );
-      const hit = this.physicsWorld.castRayWithNormal(
+      const hit = castFromBot(
+        this.physicsWorld,
         origin,
         direction,
         weapon.maxRange,
-        bot.getCollider()
+        bot.getCollider(),
+        target
       );
       const distance = hit?.distance ?? weapon.maxRange;
       const base = {
@@ -241,7 +249,16 @@ export class BotMatch {
         normalZ: hit.normal.z,
       };
       if (target && hit.colliderHandle === target.colliderHandle) {
-        const isHead = hit.point.y >= target.top - COMBAT_CONFIG.headZoneHeight;
+        const { leaning, top } = target;
+        const depth = leaning
+          ? depthBelowTop(
+              hit.point,
+              leaning.centre,
+              leaning.halfHeight,
+              leaning.axis
+            )
+          : top - hit.point.y;
+        const isHead = depth <= COMBAT_CONFIG.headZoneHeight;
         isHeadshot ||= isHead;
         damage += Math.round(
           weapon.damage * (isHead ? weapon.headshotMultiplier : 1)

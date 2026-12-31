@@ -1,6 +1,9 @@
 import {
+  CROUCH_EYE_HEIGHT,
   GAME_CONFIG,
+  MOVEMENT_CONFIG,
   ShotAccuracy,
+  STAND_EYE_HEIGHT,
   WEAPONS,
   type WeaponDefinition,
   type WeaponId,
@@ -8,12 +11,8 @@ import {
 import type { PlayerStateSnapshot } from "@combat-zone/shared";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import { HealthComponent } from "../combat/HealthComponent";
-import type { PhysicsWorld } from "../physics/PhysicsWorld";
-import {
-  CROUCH_EYE_HEIGHT,
-  PlayerController,
-  STAND_EYE_HEIGHT,
-} from "../player/PlayerController";
+import type { PhysicsWorld, RaycastHit } from "../physics/PhysicsWorld";
+import { PlayerController, type LeaningBody } from "../player/PlayerController";
 import { shortestAngleDelta } from "../players/RemoteSnapshotBuffer";
 import { WeaponInstance } from "../weapons/WeaponManager";
 import type { ArenaPaths, Point } from "./ArenaPaths";
@@ -26,6 +25,8 @@ export interface BotTarget {
   readonly top: number;
   readonly isCrouching: boolean;
   readonly colliderHandle: number;
+  /** Set while the player leans, which the collider does not show. */
+  readonly leaning?: LeaningBody | null;
 }
 
 export interface BotShot {
@@ -227,6 +228,7 @@ export class PracticeBot {
       isMoving: Math.hypot(this.velocity.x, this.velocity.z) > 0.1,
       isSprinting: state.isSprinting,
       isCrouching: state.isCrouching,
+      peek: 0,
       isGrounded: state.isGrounded,
       isAlive: this.isAlive(),
       lastProcessedInputSequence: 0,
@@ -295,11 +297,13 @@ export class PracticeBot {
     const dy = point.y - eyes.y;
     const dz = point.z - eyes.z;
     const distance = Math.hypot(dx, dy, dz) || 1;
-    const hit = this.physicsWorld.castRayWithNormal(
+    const hit = castFromBot(
+      this.physicsWorld,
       eyes,
       { x: dx / distance, y: dy / distance, z: dz / distance },
       distance + 1,
-      this.controller.getCollider()
+      this.controller.getCollider(),
+      target
     );
     return hit?.colliderHandle === target.colliderHandle;
   }
@@ -554,12 +558,61 @@ interface Wish {
 
 const STAND_STILL: Wish = { x: 0, z: 0, sprint: false, crouch: false };
 
-function eyesOf({ feet, isCrouching }: BotTarget): Point {
-  const height = isCrouching ? CROUCH_EYE_HEIGHT : STAND_EYE_HEIGHT;
-  return { x: feet.x, y: feet.y + height, z: feet.z };
+/** A point in the middle of the player, moved along if they lean. */
+function pointOn({ feet, isCrouching, leaning }: BotTarget, drop: number): Point {
+  const height = (isCrouching ? CROUCH_EYE_HEIGHT : STAND_EYE_HEIGHT) - drop;
+  const { capsuleRadius } = MOVEMENT_CONFIG;
+  const { x, y, z } = leaning?.axis ?? { x: 0, y: 1, z: 0 };
+  const length = height - capsuleRadius;
+  return {
+    x: feet.x + x * length,
+    y: feet.y + capsuleRadius + y * length,
+    z: feet.z + z * length,
+  };
+}
+
+function eyesOf(target: BotTarget): Point {
+  return pointOn(target, 0);
 }
 
 function chestOf(target: BotTarget): Point {
-  const eyes = eyesOf(target);
-  return { ...eyes, y: eyes.y - 0.4 };
+  return pointOn(target, 0.4);
+}
+
+/** The first thing a bot's look or bullet meets, with the player where they lean. */
+export function castFromBot(
+  physicsWorld: PhysicsWorld,
+  origin: Point,
+  direction: Point,
+  maxDistance: number,
+  own: RAPIER.Collider,
+  target: BotTarget | null
+): RaycastHit | null {
+  const leaning = target?.leaning;
+  if (!target || !leaning) {
+    return physicsWorld.castRayWithNormal(origin, direction, maxDistance, own);
+  }
+  const { colliderHandle } = target;
+  const other = physicsWorld.castRayWithNormal(
+    origin,
+    direction,
+    maxDistance,
+    own,
+    colliderHandle
+  );
+  const hit = leaning.castRay(origin, direction, other?.distance ?? maxDistance);
+  if (!hit) {
+    return other;
+  }
+  const { timeOfImpact: distance, normal } = hit;
+  return {
+    distance,
+    colliderHandle,
+    normal,
+    point: {
+      x: origin.x + direction.x * distance,
+      y: origin.y + direction.y * distance,
+      z: origin.z + direction.z * distance,
+    },
+  };
 }

@@ -11,6 +11,8 @@ export interface MovementInputState {
   sprint: boolean;
   crouch: boolean;
   jump: boolean;
+  /** Leaning: -1 left, 1 right. */
+  peek: number;
 }
 
 export interface WeaponInputState {
@@ -31,7 +33,14 @@ export interface TouchInput {
   selectWeapon(slot: number): void;
 }
 
-export type TouchAction = "fire" | "aim" | "jump" | "crouch" | "reload";
+export type TouchAction =
+  | "fire"
+  | "aim"
+  | "jump"
+  | "crouch"
+  | "peekLeft"
+  | "peekRight"
+  | "reload";
 
 /** Slot number, or a relative request resolved by the engine. */
 export type WeaponSlotRequest = number | "next" | "previous" | "last";
@@ -189,10 +198,13 @@ export class InputManager {
         sprint: false,
         crouch: false,
         jump: false,
+        peek: 0,
       };
     }
 
     const { touchMove } = this;
+    const peek =
+      Number(this.isHeld("peekRight")) - Number(this.isHeld("peekLeft"));
     return {
       forward:
         Number(this.isHeld("forward")) - Number(this.isHeld("back")) ||
@@ -200,10 +212,13 @@ export class InputManager {
       strafe:
         Number(this.isHeld("right")) - Number(this.isHeld("left")) ||
         touchMove.strafe,
+      // Leaning slows a run to a walk until it is over.
       sprint:
-        this.sprintLatched || this.isHeld("sprint") || touchMove.sprint,
+        peek === 0 &&
+        (this.sprintLatched || this.isHeld("sprint") || touchMove.sprint),
       crouch: this.isHeld("crouch"),
       jump: this.jumpQueued || this.isHeld("jump"),
+      peek,
     };
   }
 

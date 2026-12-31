@@ -1,4 +1,5 @@
 import {
+  getPeekOffset,
   WEAPONS,
   WEAPON_LIST,
   type WeaponId,
@@ -11,6 +12,7 @@ import {
   type OwnerWeaponStateSnapshot,
   type WeaponShotEvent,
 } from "@combat-zone/shared";
+import { getEyeHeight } from "../physics/ServerPlayerPhysics.js";
 import type { PlayerState } from "../rooms/schema/GameRoomState.js";
 
 export const WEAPON_ACTION_RATE_LIMIT_BURST = 10;
@@ -19,8 +21,6 @@ export const FIRE_RATE_LIMIT_BURST = 20;
 export const FIRE_RATE_LIMIT_PER_SECOND = 30;
 /** Shots may arrive this much early (network jitter) without being dropped. */
 const FIRE_JITTER_TOLERANCE_MS = 45;
-const STAND_EYE_HEIGHT = 1.62;
-const CROUCH_EYE_HEIGHT = 1.08;
 
 export type WeaponActionRejectionReason =
   | "unknown_player"
@@ -293,9 +293,9 @@ export class ServerWeaponStateManager {
     state.nextAllowedFireAtMs =
       Math.max(nowMs, state.nextAllowedFireAtMs) + intervalMs;
 
-    const eyeHeight = playerState.isCrouching
-      ? CROUCH_EYE_HEIGHT
-      : STAND_EYE_HEIGHT;
+    const eyeHeight = getEyeHeight(playerState.isCrouching);
+    // Not the yaw of the request: the walls were only checked for this one.
+    const lean = getPeekOffset(playerState.peek, eyeHeight, playerState.yaw);
     const cosPitch = Math.cos(req.pitch);
     let dirX = -Math.sin(req.yaw) * cosPitch;
     let dirY = Math.sin(req.pitch);
@@ -311,9 +311,9 @@ export class ServerWeaponStateManager {
       shooterSessionId: sessionId,
       weaponId: state.equippedWeaponId,
       shotSequence: req.shotSequence,
-      originX: playerState.positionX,
-      originY: playerState.positionY + eyeHeight,
-      originZ: playerState.positionZ,
+      originX: playerState.positionX + lean.x,
+      originY: playerState.positionY + eyeHeight + lean.y,
+      originZ: playerState.positionZ + lean.z,
       dirX,
       dirY,
       dirZ,

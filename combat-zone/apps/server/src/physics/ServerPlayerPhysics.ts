@@ -1,7 +1,13 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
 import {
+  CROUCH_EYE_HEIGHT,
+  getPeekAxis,
+  limitPeek,
   MOVEMENT_CONFIG,
+  PEEK_CLEARANCE,
+  STAND_EYE_HEIGHT,
   type ArenaSpawnConfig,
+  type Vector,
 } from "@combat-zone/game-config";
 import type { ServerPhysicsWorld } from "./ServerPhysicsWorld.js";
 
@@ -10,6 +16,8 @@ export const SERVER_PLAYER_STAND_HALF_HEIGHT = MOVEMENT_CONFIG.standHalfHeight;
 export const SERVER_PLAYER_CROUCH_HALF_HEIGHT =
   MOVEMENT_CONFIG.crouchHalfHeight;
 
+const UPRIGHT: Vector = { x: 0, y: 1, z: 0 };
+
 export interface ServerPlayerBody {
   readonly sessionId: string;
   readonly rigidBody: RAPIER.RigidBody;
@@ -17,6 +25,12 @@ export interface ServerPlayerBody {
   readonly characterController: RAPIER.KinematicCharacterController;
   halfHeight: number;
   isCrouching: boolean;
+  /** Which way the body points up; only bullets notice a leaning one. */
+  axis: Vector;
+}
+
+export function getEyeHeight(isCrouching: boolean): number {
+  return isCrouching ? CROUCH_EYE_HEIGHT : STAND_EYE_HEIGHT;
 }
 
 export class ServerPlayerPhysics {
@@ -65,6 +79,7 @@ export class ServerPlayerPhysics {
       characterController,
       halfHeight,
       isCrouching: false,
+      axis: UPRIGHT,
     };
     this.players.set(sessionId, body);
     return body;
@@ -95,6 +110,32 @@ export class ServerPlayerPhysics {
     }
   }
 
+  /** Leans a body as far as the walls allow, and returns how far that is. */
+  updatePeek(body: ServerPlayerBody, wanted: number, yaw: number): number {
+    if (wanted === 0) {
+      body.axis = UPRIGHT;
+      return 0;
+    }
+    const { rapier, world } = this.physicsWorld;
+    const feet = this.getFeetPosition(body);
+    const eyeHeight = getEyeHeight(body.isCrouching);
+    const amount = limitPeek(wanted, eyeHeight, yaw, (offset) => {
+      const hit = world.castShape(
+        { x: feet.x, y: feet.y + eyeHeight, z: feet.z },
+        { x: 0, y: 0, z: 0, w: 1 },
+        offset,
+        new rapier.Ball(PEEK_CLEARANCE),
+        0,
+        1,
+        true,
+        rapier.QueryFilterFlags.EXCLUDE_KINEMATIC
+      );
+      return hit && hit.time_of_impact;
+    });
+    body.axis = getPeekAxis(amount, eyeHeight, yaw);
+    return amount;
+  }
+
   getFeetPosition(body: ServerPlayerBody): { x: number; y: number; z: number } {
     const pos = body.rigidBody.translation();
     return {
@@ -114,6 +155,7 @@ export class ServerPlayerPhysics {
     }
 
     body.isCrouching = false;
+    body.axis = UPRIGHT;
     this.setCapsuleHalfHeight(body, SERVER_PLAYER_STAND_HALF_HEIGHT);
     const centerY =
       spawn.y + SERVER_PLAYER_STAND_HALF_HEIGHT + SERVER_PLAYER_RADIUS + 0.05;
@@ -150,8 +192,15 @@ export class ServerPlayerPhysics {
   /** Temporarily places a body for lag compensation; pair with a restoring call. */
   setPose(
     body: ServerPlayerBody,
-    pose: { x: number; y: number; z: number; halfHeight: number }
+    pose: {
+      x: number;
+      y: number;
+      z: number;
+      halfHeight: number;
+      axis: Vector;
+    }
   ): void {
+    body.axis = pose.axis;
     if (body.halfHeight !== pose.halfHeight) {
       body.collider.setHalfHeight(pose.halfHeight);
       body.halfHeight = pose.halfHeight;

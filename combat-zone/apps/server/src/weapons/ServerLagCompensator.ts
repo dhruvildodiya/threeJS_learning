@@ -1,4 +1,4 @@
-import { COMBAT_CONFIG } from "@combat-zone/game-config";
+import { COMBAT_CONFIG, type Vector } from "@combat-zone/game-config";
 import type { ServerPlayerPhysics } from "../physics/ServerPlayerPhysics.js";
 
 interface Pose {
@@ -7,6 +7,18 @@ interface Pose {
   readonly y: number;
   readonly z: number;
   readonly halfHeight: number;
+  readonly axis: Vector;
+}
+
+function mixAxes(a: Vector, b: Vector, t: number): Vector {
+  if (a === b) {
+    return a;
+  }
+  const x = a.x + (b.x - a.x) * t;
+  const y = a.y + (b.y - a.y) * t;
+  const z = a.z + (b.z - a.z) * t;
+  const length = Math.hypot(x, y, z);
+  return { x: x / length, y: y / length, z: z / length };
 }
 
 /**
@@ -30,6 +42,7 @@ export class ServerLagCompensator {
         y: pos.y,
         z: pos.z,
         halfHeight: body.halfHeight,
+        axis: body.axis,
       });
       while (
         poses.length > 1 &&
@@ -73,6 +86,7 @@ export class ServerLagCompensator {
         y: pos.y,
         z: pos.z,
         halfHeight: body.halfHeight,
+        axis: body.axis,
       };
       restores.push(() => physics.setPose(body, present));
       physics.setPose(body, past);
@@ -108,6 +122,7 @@ export class ServerLagCompensator {
         y: a.y + (b.y - a.y) * t,
         z: a.z + (b.z - a.z) * t,
         halfHeight: t >= 0.5 ? b.halfHeight : a.halfHeight,
+        axis: mixAxes(a.axis, b.axis, t),
       };
     }
     return poses[poses.length - 1];

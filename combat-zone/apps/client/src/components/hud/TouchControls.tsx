@@ -19,6 +19,9 @@ const LOCK_MIN_Y = 28;
 /** With less room than this above the thumb, sprinting would lock by accident. */
 const LOCK_MIN_DISTANCE = 0.8;
 
+/** Peek buttons held longer than this let go with the thumb, in milliseconds. */
+const PEEK_HOLD_MS = 300;
+
 export interface TouchControlsProps {
   readonly getInput: () => TouchInput | null;
   readonly layout: TouchLayout;
@@ -42,11 +45,14 @@ export function TouchControls({
 }: TouchControlsProps) {
   const [isAiming, setIsAiming] = useState(false);
   const [isCrouching, setIsCrouching] = useState(false);
+  const [peek, setPeek] = useState<-1 | 0 | 1>(0);
+  const peekedAt = useRef(0);
 
   useEffect(() => {
     if (!isAlive) {
       setIsAiming(false);
       setIsCrouching(false);
+      setPeek(0);
     }
   }, [isAlive]);
 
@@ -67,6 +73,15 @@ export function TouchControls({
       input?.release("crouch");
     }
   }, [isCrouching, getInput]);
+
+  useEffect(() => {
+    const input = getInput();
+    input?.release("peekLeft");
+    input?.release("peekRight");
+    if (peek !== 0) {
+      input?.press(peek < 0 ? "peekLeft" : "peekRight");
+    }
+  }, [peek, getInput]);
 
   const look = (_x: number, _y: number, dx: number, dy: number) =>
     getInput()?.look(dx, dy);
@@ -98,8 +113,11 @@ export function TouchControls({
         getInput={getInput}
         isAlive={isAlive}
         canSprint={!isAiming}
-        isCrouching={isCrouching}
-        onSprint={() => setIsCrouching(false)}
+        stopsSprint={isCrouching || peek !== 0}
+        onSprint={() => {
+          setIsCrouching(false);
+          setPeek(0);
+        }}
       />
       <div className="touch-look" {...lookDrag} />
 
@@ -149,6 +167,25 @@ export function TouchControls({
               onPress={() => setIsCrouching(!isCrouching)}
               onDrag={look}
             />
+            {([-1, 1] as const).map((side) => (
+              <ToggleButton
+                key={side}
+                id={side < 0 ? "peek-left" : "peek-right"}
+                layout={layout}
+                isOn={peek === side}
+                onPress={() => {
+                  peekedAt.current = performance.now();
+                  setPeek(peek === side ? 0 : side);
+                }}
+                // A tap keeps leaning, so the thumb is free to shoot.
+                onRelease={() => {
+                  if (performance.now() - peekedAt.current > PEEK_HOLD_MS) {
+                    setPeek(0);
+                  }
+                }}
+                onDrag={look}
+              />
+            ))}
             <HoldButton
               id="reload"
               layout={layout}
@@ -182,13 +219,14 @@ function Joystick({
   getInput,
   isAlive,
   canSprint,
-  isCrouching,
+  stopsSprint,
   onSprint,
 }: {
   readonly getInput: () => TouchInput | null;
   readonly isAlive: boolean;
   readonly canSprint: boolean;
-  readonly isCrouching: boolean;
+  /** Crouching and leaning end a locked sprint. */
+  readonly stopsSprint: boolean;
   readonly onSprint: () => void;
 }) {
   const baseRef = useRef<HTMLDivElement | null>(null);
@@ -260,10 +298,10 @@ function Joystick({
     };
   });
   useEffect(() => {
-    if (!isAlive || isCrouching) {
+    if (!isAlive || stopsSprint) {
       unlock.current();
     }
-  }, [isAlive, isCrouching]);
+  }, [isAlive, stopsSprint]);
   useEffect(() => {
     // The game lets go of every control then, so the stick must too.
     const handleBlur = () => unlock.current();

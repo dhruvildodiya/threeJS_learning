@@ -428,6 +428,7 @@ export class GameRoom extends Room {
     player.isMoving = false;
     player.isSprinting = false;
     player.isCrouching = false;
+    player.peek = 0;
     player.isGrounded = false;
     player.isAlive = true;
     player.lastProcessedInputSequence = -1;
@@ -589,6 +590,7 @@ export class GameRoom extends Room {
     player.isMoving = false;
     player.isSprinting = false;
     player.isCrouching = false;
+    player.peek = 0;
     player.isGrounded = false;
     player.isAlive = true;
     this.vitals.protect(player);
@@ -677,6 +679,7 @@ export class GameRoom extends Room {
         player.isMoving = false;
         player.isSprinting = false;
         player.isCrouching = false;
+        player.peek = 0;
         player.isGrounded = false;
         player.isAlive = true;
         player.lastProcessedInputSequence = -1;

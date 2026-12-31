@@ -31,6 +31,8 @@ export const MovementInputSchema = z
     jump: z.boolean(),
     /** Left out by pages opened before aiming took time. */
     isAiming: z.boolean().optional(),
+    /** Leaning: -1 left, 1 right. Left out by pages from before it existed. */
+    peek: z.number().int().min(-1).max(1).optional(),
   })
   .strict();
 

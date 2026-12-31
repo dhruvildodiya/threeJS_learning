@@ -6,11 +6,13 @@ export const ACTIONS = {
   jump: { label: "Jump", code: "Space" },
   sprint: { label: "Sprint", code: "ShiftLeft" },
   crouch: { label: "Crouch", code: "KeyC" },
+  peekLeft: { label: "Peek left", code: "KeyQ" },
+  peekRight: { label: "Peek right", code: "KeyE" },
   scoreboard: { label: "Scoreboard", code: "Tab" },
   fire: { label: "Fire", code: "Mouse0" },
   aim: { label: "Aim", code: "Mouse2" },
   reload: { label: "Reload", code: "KeyR" },
-  lastWeapon: { label: "Last weapon", code: "KeyQ" },
+  lastWeapon: { label: "Last weapon", code: "KeyX" },
   weapon1: { label: "Weapon 1", code: "Digit1" },
   weapon2: { label: "Weapon 2", code: "Digit2" },
   weapon3: { label: "Weapon 3", code: "Digit3" },
@@ -68,9 +70,32 @@ export function rebind(
   };
 }
 
+/** Free on most keyboards, for new actions whose own key is taken. */
+const SPARE_KEYS = ["KeyX", "KeyZ", "KeyV", "KeyB", "KeyG", "KeyT", "KeyF"];
+
+/** Keys saved before peeking existed keep working, and get keys for it. */
+function addPeekKeys(saved: Record<string, unknown>): Record<string, unknown> {
+  if (!saved.forward || saved.peekLeft || saved.peekRight) {
+    return saved;
+  }
+  const bindings = { ...saved };
+  const isUsed = (code: string) => Object.values(bindings).includes(code);
+  const wanted: Action[] = ["peekLeft", "peekRight"];
+  if (bindings.lastWeapon === "KeyQ") {
+    // Never chosen by the player, and peeking is on Q and E everywhere.
+    delete bindings.lastWeapon;
+    wanted.push("lastWeapon");
+  }
+  for (const action of wanted) {
+    const { code } = ACTIONS[action];
+    bindings[action] = [code, ...SPARE_KEYS].find((key) => !isUsed(key));
+  }
+  return bindings;
+}
+
 /** Saved bindings, or the defaults if anything about them is off. */
 export function parseBindings(raw: unknown): KeyBindings {
-  const saved = (raw ?? {}) as Record<string, unknown>;
+  const saved = addPeekKeys((raw ?? {}) as Record<string, unknown>);
   const codes = ACTION_IDS.map((action) => saved[action]);
   const isUsable =
     new Set(codes).size === codes.length &&

@@ -118,6 +118,7 @@ const STANDING_STILL: MovementInputState = {
   sprint: false,
   crouch: false,
   jump: false,
+  peek: 0,
 };
 
 export interface GameEngineOptions {
@@ -501,6 +502,7 @@ export class GameEngine {
             top: player.getTop(),
             isCrouching: player.getIsCrouching(),
             colliderHandle: player.getCollider().handle,
+            leaning: player.getLeaningBody(),
           }
         : null
     );
@@ -1486,6 +1488,7 @@ export class GameEngine {
               isCrouching: inputState.crouch,
               jump: inputState.jump,
               isAiming,
+              peek: inputState.peek,
             };
             this.predictionReconciler.recordSentInput(movementInput);
             this.options.onMovementInput?.(movementInput);

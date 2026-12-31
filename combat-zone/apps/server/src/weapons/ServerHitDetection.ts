@@ -1,9 +1,16 @@
-import { COMBAT_CONFIG, WEAPONS, type WeaponId } from "@combat-zone/game-config";
+import {
+  COMBAT_CONFIG,
+  depthBelowTop,
+  leanCapsule,
+  WEAPONS,
+  type WeaponId,
+} from "@combat-zone/game-config";
 import type { ShotHitResult } from "@combat-zone/shared";
 import type { PlayerState } from "../rooms/schema/GameRoomState.js";
 import type { ServerPhysicsWorld } from "../physics/ServerPhysicsWorld.js";
 import {
   SERVER_PLAYER_RADIUS,
+  type ServerPlayerBody,
   type ServerPlayerPhysics,
 } from "../physics/ServerPlayerPhysics.js";
 
@@ -93,7 +100,7 @@ export class ServerHitDetection {
     const targets = [...this.colliderToPlayer.values()].flatMap((id) => {
       const body = this.playerPhysics.getPlayer(id);
       return id !== shot.shooterSessionId && players.get(id)?.isAlive && body
-        ? [{ id, collider: body.collider }]
+        ? [{ id, body, cast: this.targetCaster(body) }]
         : [];
     });
 
@@ -130,16 +137,15 @@ export class ServerHitDetection {
       // Players are cast one by one: world queries use a search tree that only
       // refreshes on step(), so they cannot see lag-compensated positions.
       let hit: { timeOfImpact: number; normal: typeof origin } | null = arenaHit;
-      let targetId: string | undefined;
-      for (const target of targets) {
-        const playerHit = target.collider.castRayAndGetNormal(
+      let target: (typeof targets)[number] | undefined;
+      for (const candidate of targets) {
+        const playerHit = candidate.cast(
           ray,
-          hit?.timeOfImpact ?? def.maxRange,
-          true
+          hit?.timeOfImpact ?? def.maxRange
         );
         if (playerHit) {
           hit = playerHit;
-          targetId = target.id;
+          target = candidate;
         }
       }
 
@@ -163,15 +169,21 @@ export class ServerHitDetection {
       const positionY = origin.y + dy * toi;
       const positionZ = origin.z + dz * toi;
 
-      if (targetId !== undefined) {
+      if (target) {
         results.push({
           shooterSessionId: shot.shooterSessionId,
           shotSequence: shot.shotSequence,
           weaponId: shot.weaponId,
           pelletIndex,
           hitType: "player",
-          targetSessionId: targetId,
-          isHeadshot: this.isHeadshot(targetId, positionY),
+          targetSessionId: target.id,
+          isHeadshot:
+            depthBelowTop(
+              { x: positionX, y: positionY, z: positionZ },
+              target.body.rigidBody.translation(),
+              target.body.halfHeight,
+              target.body.axis
+            ) <= COMBAT_CONFIG.headZoneHeight,
           positionX,
           positionY,
           positionZ,
@@ -201,13 +213,23 @@ export class ServerHitDetection {
     return results;
   }
 
-  private isHeadshot(targetId: string, hitY: number): boolean {
-    const body = this.playerPhysics.getPlayer(targetId);
-    if (!body) {
-      return false;
+  /** The collider always stands upright, so a leaning body is cast apart. */
+  private targetCaster({ collider, rigidBody, halfHeight, axis }: ServerPlayerBody) {
+    type Ray = Parameters<typeof collider.castRayAndGetNormal>[0];
+    if (axis.y === 1) {
+      return (ray: Ray, maxDistance: number) =>
+        collider.castRayAndGetNormal(ray, maxDistance, true);
     }
-    const top =
-      body.rigidBody.translation().y + body.halfHeight + SERVER_PLAYER_RADIUS;
-    return hitY >= top - COMBAT_CONFIG.headZoneHeight;
+    const shape = new this.physicsWorld.rapier.Capsule(
+      halfHeight,
+      SERVER_PLAYER_RADIUS
+    );
+    const { position, rotation } = leanCapsule(
+      rigidBody.translation(),
+      halfHeight,
+      axis
+    );
+    return (ray: Ray, maxDistance: number) =>
+      shape.castRayAndGetNormal(ray, position, rotation, maxDistance, true);
   }
 }

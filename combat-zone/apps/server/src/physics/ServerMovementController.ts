@@ -1,4 +1,4 @@
-import { MOVEMENT_CONFIG, ShotAccuracy } from "@combat-zone/game-config";
+import { MOVEMENT_CONFIG, ShotAccuracy, stepPeek } from "@combat-zone/game-config";
 import type { MovementInput } from "@combat-zone/shared";
 import type { PlayerState } from "../rooms/schema/GameRoomState.js";
 import type { PlayerInputBuffer } from "./PlayerInputBuffer.js";
@@ -45,6 +45,11 @@ interface PlayerMotionState {
   stepBudget: number;
   starvedTicks: number;
   isAiming: boolean;
+  wantedPeek: number;
+  /** Before the walls have their say. */
+  peek: number;
+  /** What came of it. */
+  allowedPeek: number;
   readonly accuracy: ShotAccuracy;
 }
 
@@ -78,6 +83,9 @@ export class ServerMovementController {
       stepBudget: 0,
       starvedTicks: STARVATION_TICKS,
       isAiming: false,
+      wantedPeek: 0,
+      peek: 0,
+      allowedPeek: 0,
       accuracy: new ShotAccuracy(),
     });
   }
@@ -202,6 +210,7 @@ export class ServerMovementController {
             isCrouching: body.isCrouching,
             jump: false,
             isAiming: motion.isAiming,
+            peek: motion.wantedPeek,
           },
           fixedDt
         );
@@ -269,6 +278,9 @@ export class ServerMovementController {
     }
     if (playerState.isCrouching !== body.isCrouching) {
       playerState.isCrouching = body.isCrouching;
+    }
+    if (playerState.peek !== motion.allowedPeek) {
+      playerState.peek = motion.allowedPeek;
     }
     if (playerState.isGrounded !== motion.isGrounded) {
       playerState.isGrounded = motion.isGrounded;
@@ -370,6 +382,14 @@ export class ServerMovementController {
     motion.isMoving = hasInput;
     motion.isSprinting = hasInput && isSprinting;
     motion.isAiming = input.isAiming ?? false;
+    // Nobody runs leaning over.
+    motion.wantedPeek = isSprinting ? 0 : (input.peek ?? 0);
+    motion.peek = stepPeek(motion.peek, motion.wantedPeek, fixedDt);
+    motion.allowedPeek = this.playerPhysics.updatePeek(
+      body,
+      motion.peek,
+      motion.yaw
+    );
     motion.accuracy.step(
       {
         isGrounded: motion.isGrounded,

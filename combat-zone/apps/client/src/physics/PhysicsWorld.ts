@@ -81,7 +81,8 @@ export class PhysicsWorld {
     origin: { x: number; y: number; z: number },
     direction: { x: number; y: number; z: number },
     maxDistance: number,
-    excludeCollider?: RAPIER.Collider
+    excludeCollider?: RAPIER.Collider,
+    skipHandle?: number
   ): RaycastHit | null {
     if (this.isDisposed) {
       return null;
@@ -93,7 +94,11 @@ export class PhysicsWorld {
       true,
       undefined,
       undefined,
-      excludeCollider
+      excludeCollider,
+      undefined,
+      skipHandle === undefined
+        ? undefined
+        : (collider) => collider.handle !== skipHandle
     );
     if (!hit) {
       return null;

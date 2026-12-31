@@ -1341,7 +1341,7 @@ input:focus-visible {
 .key-list {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  grid-template-rows: repeat(9, auto);
+  grid-template-rows: repeat(10, auto);
   grid-auto-flow: column;
   gap: 0.3rem 1.4rem;
   margin: 0;
@@ -1772,6 +1772,27 @@ body:has(.touch) {
   --size: 48;
   right: calc(var(--safe-right) + 158 * var(--u));
   bottom: calc(var(--thumb-bottom) + 84 * var(--u));
+}
+
+/* Next to the map, a short reach up from the stick. */
+.touch .touch-peek-left,
+.touch .touch-peek-right {
+  --size: 46;
+  --beside-map: calc(var(--safe-left) + min(88 * var(--u), 25vh) + 12 * var(--u));
+  top: calc(max(0.7rem, env(safe-area-inset-top)) + 74 * var(--u));
+  left: var(--beside-map);
+}
+
+.touch .touch-peek-right {
+  left: calc(var(--beside-map) + 54 * var(--u));
+}
+
+.touch:has(.touch-fire-left) .touch-peek-left {
+  left: calc(var(--beside-map) + 62 * var(--u));
+}
+
+.touch:has(.touch-fire-left) .touch-peek-right {
+  left: calc(var(--beside-map) + 116 * var(--u));
 }
 
 .touch .touch-pause,

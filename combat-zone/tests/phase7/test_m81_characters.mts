@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { MOVEMENT_CONFIG, WEAPONS, type WeaponId } from "../../packages/game-config/src/index.ts";
+import {
+  CROUCH_EYE_HEIGHT,
+  getPeekOffset,
+  MOVEMENT_CONFIG,
+  STAND_EYE_HEIGHT,
+  WEAPONS,
+  type WeaponId,
+} from "../../packages/game-config/src/index.ts";
 import * as THREE from "../../apps/client/node_modules/three/build/three.module.js";
 import { GLTFLoader } from "../../apps/client/node_modules/three/examples/jsm/loaders/GLTFLoader.js";
 import {
@@ -23,6 +30,7 @@ const STANDING: CharacterStance = {
   pitch: 0,
   isGrounded: true,
   isCrouching: false,
+  peek: 0,
   isAlive: true,
   reloadProgress: null,
 };
@@ -134,6 +142,24 @@ for (const name of ["swat", "scifi", "spacesuit", "punk"]) {
   );
   assert.ok(Math.abs(at("FootR").y - 0.023) < 0.02, "The front foot stays on the floor");
   assert.ok(at("LowerLegR").z > at("UpperLegR").z + 0.2, "The front knee points ahead");
+
+  // Leaning moves the head to where the server lets it be hit, on planted feet
+  for (const isCrouching of [false, true]) {
+    run({ isCrouching });
+    const feet = [at("FootL"), at("FootR")];
+    const upright = at("Head");
+    for (const peek of [-1, 1]) {
+      run({ isCrouching, peek });
+      const eyes = getPeekOffset(peek, isCrouching ? CROUCH_EYE_HEIGHT : STAND_EYE_HEIGHT, 0);
+      const moved = at("Head").sub(upright);
+      const label = `${name} ${isCrouching ? "crouched" : "standing"} ${peek}`;
+      if (process.env.SHOW) console.log(label, "head", moved.toArray().map((v) => v.toFixed(2)).join(" "), "eyes", (-eyes.x).toFixed(2), eyes.y.toFixed(2), "gun", rig.gunMount.position.x.toFixed(2), "palm", palm("WristR").distanceTo(onGun(CHARACTER_GRIPS.pulse_rifle.grip)).toFixed(3));
+      assert.ok(Math.abs(moved.x + eyes.x) < 0.09, `${label}: head ${moved.x.toFixed(2)}, eyes ${-eyes.x}`);
+      assert.ok(Math.abs(moved.y - eyes.y) < 0.12, `${label}: head drops ${moved.y.toFixed(2)}`);
+      assert.ok(rig.gunMount.position.x * -peek > 0.1, `${label}: the gun comes along`);
+      assert.ok(at("FootL").distanceTo(feet[0]!) < 0.05 && at("FootR").distanceTo(feet[1]!) < 0.05, `${label}: feet stay`);
+    }
+  }
 
   // Every way of moving: feet never sink, and both arms stay on the gun
   const moves: Partial<CharacterStance>[] = [{}, { isCrouching: true }];

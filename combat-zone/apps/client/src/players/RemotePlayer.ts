@@ -24,6 +24,7 @@ const STANDING: CharacterStance = {
   pitch: 0,
   isGrounded: true,
   isCrouching: false,
+  peek: 0,
   isAlive: true,
   reloadProgress: null,
 };
@@ -245,6 +246,7 @@ export class RemotePlayer {
       pitch: state.pitch,
       isGrounded: state.isGrounded,
       isCrouching: state.isCrouching,
+      peek: state.peek,
       isAlive: state.isAlive,
       reloadProgress:
         this.reloadSeconds === null

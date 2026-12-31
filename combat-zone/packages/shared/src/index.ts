@@ -30,6 +30,8 @@ export interface PlayerStateSnapshot {
   readonly isMoving: boolean;
   readonly isSprinting: boolean;
   readonly isCrouching: boolean;
+  /** Leaning, as far as the walls allow: -1 fully left, 1 fully right. */
+  readonly peek: number;
   readonly isGrounded: boolean;
   readonly isAlive: boolean;
   readonly lastProcessedInputSequence: number;

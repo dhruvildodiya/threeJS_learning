@@ -70,6 +70,20 @@ export {
 } from "./combat.js";
 
 export {
+  CROUCH_EYE_HEIGHT,
+  depthBelowTop,
+  getPeekAngle,
+  getPeekAxis,
+  getPeekOffset,
+  leanCapsule,
+  limitPeek,
+  PEEK_CLEARANCE,
+  STAND_EYE_HEIGHT,
+  stepPeek,
+  type Vector,
+} from "./peek.js";
+
+export {
   WEAPONS,
   WEAPON_LIST,
   type WeaponDefinition,

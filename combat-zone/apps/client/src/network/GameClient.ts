@@ -53,6 +53,7 @@ interface SyncedPlayerState {
   isMoving: boolean;
   isSprinting: boolean;
   isCrouching: boolean;
+  peek: number;
   isGrounded: boolean;
   isAlive: boolean;
   lastProcessedInputSequence: number;
@@ -593,6 +594,7 @@ export class GameClient {
           isMoving: player.isMoving,
           isSprinting: player.isSprinting,
           isCrouching: player.isCrouching,
+          peek: player.peek,
           isGrounded: player.isGrounded,
           isAlive: player.isAlive,
           lastProcessedInputSequence: player.lastProcessedInputSequence,

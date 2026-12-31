@@ -32,6 +32,7 @@ export interface BufferedRemoteSnapshot {
   readonly isMoving: boolean;
   readonly isSprinting: boolean;
   readonly isCrouching: boolean;
+  readonly peek: number;
   readonly isGrounded: boolean;
   readonly isReloading: boolean;
   readonly isAlive: boolean;
@@ -49,6 +50,7 @@ export interface InterpolatedRemoteState {
   readonly isMoving: boolean;
   readonly isSprinting: boolean;
   readonly isCrouching: boolean;
+  readonly peek: number;
   readonly isGrounded: boolean;
   readonly isReloading: boolean;
   readonly isAlive: boolean;
@@ -98,6 +100,7 @@ function toBufferedSnapshot(
     isMoving: snapshot.isMoving,
     isSprinting: snapshot.isSprinting,
     isCrouching: snapshot.isCrouching,
+    peek: snapshot.peek,
     isGrounded: snapshot.isGrounded,
     isReloading: snapshot.isReloading,
     isAlive: snapshot.isAlive,
@@ -120,6 +123,7 @@ function isSameState(
     a.isMoving === b.isMoving &&
     a.isSprinting === b.isSprinting &&
     a.isCrouching === b.isCrouching &&
+    a.peek === b.peek &&
     a.isGrounded === b.isGrounded &&
     a.isReloading === b.isReloading &&
     a.isAlive === b.isAlive
@@ -142,6 +146,7 @@ function toInterpolatedState(
     isMoving: s.isMoving,
     isSprinting: s.isSprinting,
     isCrouching: s.isCrouching,
+    peek: s.peek,
     isGrounded: s.isGrounded,
     isReloading: s.isReloading,
     isAlive: s.isAlive,
@@ -304,6 +309,7 @@ export class RemoteSnapshotBuffer {
       isMoving: activeFlags.isMoving,
       isSprinting: activeFlags.isSprinting,
       isCrouching: activeFlags.isCrouching,
+      peek: a.peek + (b.peek - a.peek) * alpha,
       isGrounded: activeFlags.isGrounded,
       isReloading: activeFlags.isReloading,
       isAlive: b.isAlive,

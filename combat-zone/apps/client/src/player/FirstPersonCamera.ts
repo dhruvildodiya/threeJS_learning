@@ -3,12 +3,16 @@ import {
   CAMERA_MIN_PITCH,
   normalizeYawAngle,
 } from "@combat-zone/shared";
+import { getPeekAngle, getPeekOffset } from "@combat-zone/game-config";
 import * as THREE from "three";
 
 const MIN_PITCH = CAMERA_MIN_PITCH;
 const MAX_PITCH = CAMERA_MAX_PITCH;
 /** Vertical degrees. Guns are modelled for it and sensitivity is based on it. */
 const STANDARD_FOV = 60;
+
+/** Share of a lean the view tilts by: enough to feel, not to get dizzy. */
+const PEEK_ROLL = 0.3;
 
 /** The vertical angle behind a horizontal one on a 16:9 screen. */
 function toVerticalFov(horizontal: number): number {
@@ -27,6 +31,7 @@ export class FirstPersonCamera {
   private pitch = 0;
   private recoilPitchOffset = 0;
   private recoilYawOffset = 0;
+  private roll = 0;
   private sensitivity = 0.0022;
   private aimSensitivity = 1;
   private isAiming = false;
@@ -189,12 +194,18 @@ export class FirstPersonCamera {
     this.applyRotation();
   }
 
-  updatePosition(feetPosition: THREE.Vector3, eyeHeight: number): void {
+  updatePosition(
+    feetPosition: THREE.Vector3,
+    eyeHeight: number,
+    peek: number
+  ): void {
+    const lean = getPeekOffset(peek, eyeHeight, this.yaw);
     this.camera.position.set(
-      feetPosition.x,
-      feetPosition.y + eyeHeight,
-      feetPosition.z
+      feetPosition.x + lean.x,
+      feetPosition.y + eyeHeight + lean.y,
+      feetPosition.z + lean.z
     );
+    this.roll = -PEEK_ROLL * getPeekAngle(peek, eyeHeight);
     this.applyRotation();
   }
 
@@ -211,7 +222,7 @@ export class FirstPersonCamera {
       MIN_PITCH,
       Math.min(MAX_PITCH, this.pitch + this.recoilPitchOffset)
     );
-    this.euler.set(totalPitch, this.yaw + this.recoilYawOffset, 0, "YXZ");
+    this.euler.set(totalPitch, this.yaw + this.recoilYawOffset, this.roll, "YXZ");
     this.camera.quaternion.setFromEuler(this.euler);
   }
 }

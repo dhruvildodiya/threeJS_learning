@@ -5,6 +5,8 @@ export const TOUCH_BUTTONS = {
   jump: "Jump",
   crouch: "Crouch",
   reload: "Reload",
+  "peek-left": "Peek left",
+  "peek-right": "Peek right",
   score: "Scoreboard",
   pause: "Pause",
 } as const;

@@ -181,6 +181,33 @@ assert.equal(isAimingNow(), false, "Back to holding");
 input.setBindings(DEFAULT_BINDINGS);
 console.log("ALL AIM TESTS PASSED");
 
+// Leaning: held, one side at a time, and never while running
+down("KeyQ");
+assert.equal(state().peek, -1);
+down("KeyE");
+assert.equal(state().peek, 0, "Both keys cancel out");
+up("KeyQ");
+assert.equal(state().peek, 1);
+down("KeyW");
+down("ShiftLeft");
+assert.equal(state().sprint, false, "Leaning walks");
+up("KeyE");
+assert.deepEqual([state().peek, state().sprint], [0, true], "And runs on afterwards");
+up("ShiftLeft");
+up("KeyW");
+// Keys saved before leaning existed survive, with leaning added
+const { peekLeft: _left, peekRight: _right, ...older } = DEFAULT_BINDINGS;
+assert.deepEqual(parseBindings({ ...older, lastWeapon: "KeyQ" }), DEFAULT_BINDINGS);
+const own = parseBindings({ ...older, lastWeapon: "KeyQ", crouch: "KeyE", reload: "KeyX" });
+assert.deepEqual(
+  [own.crouch, own.reload, own.peekLeft],
+  ["KeyE", "KeyX", "KeyQ"],
+  "What the player chose stays"
+);
+assert.equal(new Set(Object.values(own)).size, Object.keys(DEFAULT_BINDINGS).length);
+assert.notDeepEqual(own, DEFAULT_BINDINGS);
+console.log("ALL PEEK KEY TESTS PASSED");
+
 // --- Touch controls --------------------------------------------------------
 let isPlaying = true;
 const phone = new InputManager(canvas as never, (locked: boolean) => {

@@ -1,4 +1,15 @@
-import { MOVEMENT_CONFIG, type ShooterStance } from "@combat-zone/game-config";
+import {
+  CROUCH_EYE_HEIGHT,
+  getPeekAxis,
+  leanCapsule,
+  limitPeek,
+  MOVEMENT_CONFIG,
+  PEEK_CLEARANCE,
+  STAND_EYE_HEIGHT,
+  stepPeek,
+  type ShooterStance,
+  type Vector,
+} from "@combat-zone/game-config";
 import type { MovementInput } from "@combat-zone/shared";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
@@ -14,8 +25,6 @@ export const PLAYER_JUMP_VELOCITY = MOVEMENT_CONFIG.jumpImpulse;
 const CAPSULE_RADIUS = MOVEMENT_CONFIG.capsuleRadius;
 const STAND_HALF_HEIGHT = MOVEMENT_CONFIG.standHalfHeight;
 const CROUCH_HALF_HEIGHT = MOVEMENT_CONFIG.crouchHalfHeight;
-export const STAND_EYE_HEIGHT = 1.62;
-export const CROUCH_EYE_HEIGHT = 1.08;
 const MAX_FALL_SPEED = -30.0;
 const GROUND_STICK_VELOCITY = -0.5;
 const VISUAL_CORRECTION_SMOOTH_SPEED = 22.0;
@@ -66,6 +75,18 @@ interface StepParams {
   readonly jump: boolean;
 }
 
+export interface LeaningBody {
+  /** Of the upright body. */
+  readonly centre: Vector;
+  readonly halfHeight: number;
+  readonly axis: Vector;
+  castRay(
+    origin: Vector,
+    direction: Vector,
+    maxDistance: number
+  ): { readonly timeOfImpact: number; readonly normal: Vector } | null;
+}
+
 /** What a player needs from their camera; bots have none and bring a stand-in. */
 export type PlayerView = Pick<
   FirstPersonCamera,
@@ -90,6 +111,10 @@ export class PlayerController {
   private horizontalSpeed = 0;
   private isSprinting = false;
   private wasJumpPressed = false;
+  /** Before the walls have their say. */
+  private peek = 0;
+  /** What came of it: -1 fully left, 1 fully right. */
+  private allowedPeek = 0;
   private isDisposed = false;
 
   private readonly feetPosition = new THREE.Vector3();
@@ -137,6 +162,7 @@ export class PlayerController {
     this.horizontalSpeed = 0;
     this.isSprinting = false;
     this.wasJumpPressed = false;
+    this.peek = 0;
     this.visualCorrectionOffset.set(0, 0, 0);
 
     const centerY =
@@ -166,6 +192,7 @@ export class PlayerController {
       : STAND_EYE_HEIGHT;
     this.currentEyeHeight +=
       (targetEyeHeight - this.currentEyeHeight) * Math.min(1, fixedDt * 14);
+    this.peek = stepPeek(this.peek, input.peek, fixedDt);
 
     const { yaw } = this.fpsCamera.getOrientation();
     this.stepSimulation(
@@ -275,6 +302,7 @@ export class PlayerController {
     this.currentEyeHeight = state.isCrouching
       ? CROUCH_EYE_HEIGHT
       : STAND_EYE_HEIGHT;
+    this.peek = 0;
     this.fpsCamera.setOrientation(state.yaw, state.pitch);
     this.syncCamera();
   }
@@ -326,10 +354,68 @@ export class PlayerController {
     this.smoothedFeetPosition
       .copy(this.feetPosition)
       .add(this.visualCorrectionOffset);
+    this.allowedPeek = this.limitPeek();
     this.fpsCamera.updatePosition(
       this.smoothedFeetPosition,
-      this.currentEyeHeight
+      this.currentEyeHeight,
+      this.allowedPeek
     );
+  }
+
+  /** The server stops a lean at the same walls. */
+  private limitPeek(): number {
+    const { rapier, world } = this.physicsWorld;
+    const { x, y, z } = this.feetPosition;
+    const { yaw } = this.fpsCamera.getOrientation();
+    return limitPeek(this.peek, this.currentEyeHeight, yaw, (offset) => {
+      const hit = world.castShape(
+        { x, y: y + this.currentEyeHeight, z },
+        { x: 0, y: 0, z: 0, w: 1 },
+        offset,
+        new rapier.Ball(PEEK_CLEARANCE),
+        0,
+        1,
+        true,
+        rapier.QueryFilterFlags.EXCLUDE_KINEMATIC
+      );
+      return hit && hit.time_of_impact;
+    });
+  }
+
+  getPeek(): number {
+    return this.allowedPeek;
+  }
+
+  /** The body as bullets see it while it leans, or null if it stands upright. */
+  getLeaningBody(): LeaningBody | null {
+    if (this.allowedPeek === 0) {
+      return null;
+    }
+    const centre = this.rigidBody.translation();
+    const halfHeight = this.currentHalfHeight;
+    const axis = getPeekAxis(
+      this.allowedPeek,
+      this.currentEyeHeight,
+      this.fpsCamera.getOrientation().yaw
+    );
+    const shape = new this.physicsWorld.rapier.Capsule(
+      halfHeight,
+      CAPSULE_RADIUS
+    );
+    const { position, rotation } = leanCapsule(centre, halfHeight, axis);
+    return {
+      centre,
+      halfHeight,
+      axis,
+      castRay: (origin, direction, maxDistance) =>
+        shape.castRayAndGetNormal(
+          new this.physicsWorld.rapier.Ray(origin, direction),
+          position,
+          rotation,
+          maxDistance,
+          true
+        ),
+    };
   }
 
   getCollider(): RAPIER.Collider {

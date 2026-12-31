@@ -21,6 +21,7 @@ export class PlayerState extends Schema {
   @type("boolean") isMoving: boolean = false;
   @type("boolean") isSprinting: boolean = false;
   @type("boolean") isCrouching: boolean = false;
+  @type("number") peek: number = 0;
   @type("boolean") isGrounded: boolean = false;
   @type("boolean") isAlive: boolean = true;
   @type("number") lastProcessedInputSequence: number = -1;
