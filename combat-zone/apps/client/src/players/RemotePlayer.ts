@@ -7,6 +7,7 @@ import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 import { disposeObject3D } from "../engine/disposal";
 import { CHARACTER_GRIPS, HELD_WEAPON_SCALE } from "./characterGrips";
 import { CharacterRig, type CharacterStance } from "./CharacterRig";
+import { OpponentGlow } from "./OpponentGlow";
 import {
   DEFAULT_INTERPOLATION_DELAY_MS,
   RemoteSnapshotBuffer,
@@ -45,6 +46,7 @@ export class RemotePlayer {
   private readonly snapshotBuffer: RemoteSnapshotBuffer;
   /** Null for the stand-in shown when a model failed to load. */
   private readonly rig: CharacterRig | null = null;
+  private glow: OpponentGlow | null = null;
   private stance = STANDING;
   private reloadSeconds: number | null = null;
   private lastHealth = 0;
@@ -124,6 +126,11 @@ export class RemotePlayer {
     this.scene.add(this.rootGroup);
   }
 
+  /** For the players to shoot at, not for a line-up in the menus. */
+  markAsOpponent(): void {
+    this.glow ??= new OpponentGlow(this.rootGroup);
+  }
+
   setInterpolationDelay(delayMs: number): void {
     this.snapshotBuffer.setDelay(delayMs);
   }
@@ -186,6 +193,7 @@ export class RemotePlayer {
         interpolated.yaw
       );
       this.weaponMount.visible = interpolated.isAlive;
+      this.glow?.setVisible(interpolated.isAlive);
       this.stance = this.readStance(interpolated, deltaSeconds);
       this.makeFootsteps(interpolated, deltaSeconds, onFootstep);
       this.blobShadow.visible = interpolated.isGrounded;

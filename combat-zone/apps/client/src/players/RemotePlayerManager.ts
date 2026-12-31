@@ -188,6 +188,7 @@ export class RemotePlayerManager {
           this.weaponModels,
           this.interpolationDelay.currentMs
         );
+        player.markAsOpponent();
         this.players.set(snapshot.sessionId, player);
       }
 

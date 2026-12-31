@@ -12,6 +12,7 @@ import {
   CharacterRig,
   type CharacterStance,
 } from "../../apps/client/src/players/CharacterRig.ts";
+import { OpponentGlow } from "../../apps/client/src/players/OpponentGlow.ts";
 
 Object.assign(globalThis, { self: globalThis });
 
@@ -32,6 +33,37 @@ const PALM = 0.115;
 const capsule = (half: number) => 2 * (half + MOVEMENT_CONFIG.capsuleRadius);
 const STAND_HEIGHT = capsule(MOVEMENT_CONFIG.standHalfHeight);
 const CROUCH_HEIGHT = capsule(MOVEMENT_CONFIG.crouchHalfHeight);
+
+/** Every part of an opponent gets a red edge, which goes out when they die. */
+function checkGlow(name: string, model: THREE.Object3D): void {
+  const parts = () => {
+    const meshes: THREE.SkinnedMesh[] = [];
+    model.traverse((child) => {
+      if (child instanceof THREE.SkinnedMesh) meshes.push(child);
+    });
+    return meshes;
+  };
+  const bodies = parts();
+  const glow = new OpponentGlow(model);
+  const outlines = parts().filter((mesh) => mesh.name === "OpponentOutline");
+  assert.equal(outlines.length, bodies.length, `${name}: a part has no outline`);
+  assert.ok(outlines.every(({ material }) => (material as THREE.Material).depthTest), "Walls hide the glow");
+
+  // Fails when a new version of three renames the places the glow hooks into.
+  const compile = (mesh: THREE.SkinnedMesh, lib: { vertexShader: string; fragmentShader: string }) => {
+    const shader = { ...lib, uniforms: {} as Record<string, { value: unknown }> };
+    (mesh.material as THREE.Material).onBeforeCompile(shader as never, null as never);
+    return shader;
+  };
+  const rim = compile(bodies[0]!, THREE.ShaderLib.standard);
+  assert.match(rim.fragmentShader, /totalEmissiveRadiance \+= uRimColor/);
+  assert.match(compile(outlines[0]!, THREE.ShaderLib.basic).vertexShader, /outward/);
+
+  glow.setVisible(false);
+  assert.ok(outlines.every((mesh) => !mesh.visible) && rim.uniforms.uRim!.value === 0);
+  glow.setVisible(true);
+  assert.ok(outlines.every((mesh) => mesh.visible) && Number(rim.uniforms.uRim!.value) > 0);
+}
 
 for (const name of ["swat", "scifi", "spacesuit", "punk"]) {
   const file = readFileSync(
@@ -200,6 +232,7 @@ for (const name of ["swat", "scifi", "spacesuit", "punk"]) {
     assert.ok(drift < 0.03, `${name}'s ${bone} drifted by ${drift.toFixed(3)}`);
   }
   rig.dispose();
+  checkGlow(name, gltf.scene);
   console.log(
     `${name}: crouch ${crouched.toFixed(2)} m (hitbox ${CROUCH_HEIGHT.toFixed(2)}), left palm within ${(worstLeft * 100).toFixed(1)} cm of the gun, hands ${(closest * 100).toFixed(1)} cm apart`
   );
