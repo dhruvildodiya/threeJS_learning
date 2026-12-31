@@ -106,6 +106,8 @@ type DamageEventListener = (event: PlayerDamagedEvent) => void;
 type EliminationEventListener = (event: PlayerEliminatedEvent) => void;
 type RespawnEventListener = (event: PlayerRespawnedEvent) => void;
 type HitConfirmEventListener = (event: ShotHitConfirmedEvent) => void;
+/** Milliseconds to the server and back; null while unknown. */
+type PingListener = (ping: number | null) => void;
 
 /** Sent when joining; the server has the final say on both. */
 export interface PlayerProfile {
@@ -156,6 +158,8 @@ export class GameClient {
   private eliminationListeners = new Set<EliminationEventListener>();
   private respawnListeners = new Set<RespawnEventListener>();
   private hitConfirmListeners = new Set<HitConfirmEventListener>();
+  private pingListeners = new Set<PingListener>();
+  private ping: number | null = null;
   private snapshot: GameClientSnapshot = {
     status: "disconnected",
     sessionId: null,
@@ -211,6 +215,21 @@ export class GameClient {
     return () => {
       this.hitConfirmListeners.delete(listener);
     };
+  }
+
+  subscribePing(listener: PingListener): () => void {
+    this.pingListeners.add(listener);
+    listener(this.ping);
+    return () => {
+      this.pingListeners.delete(listener);
+    };
+  }
+
+  private setPing(ping: number | null): void {
+    if (ping !== this.ping) {
+      this.ping = ping;
+      this.pingListeners.forEach((listener) => listener(ping));
+    }
   }
 
   getSnapshot(): GameClientSnapshot {
@@ -433,14 +452,35 @@ export class GameClient {
   /**
    * Some hosts keep a connection open long after the server behind it is gone,
    * which looks like a frozen game. Without an answer it counts as lost.
+   * The same questions measure the ping.
    */
   private watchForSilence(room: Room<SyncedRoomState>): void {
     let lastHeard = performance.now();
     let lastCheck = lastHeard;
+    let askedAt: number | null = null;
+    this.setPing(null);
     const heard = () => {
       lastHeard = performance.now();
     };
+    const ask = () => {
+      askedAt = performance.now();
+      room.ping((ping) => {
+        askedAt = null;
+        heard();
+        if (this.room === room) {
+          this.setPing(ping);
+        }
+      });
+    };
     room.onStateChange(heard);
+    // An answer on its way during a drop never arrives.
+    room.onDrop(() => {
+      askedAt = null;
+      if (this.room === room) {
+        this.setPing(null);
+      }
+    });
+    ask();
     const timer = setInterval(() => {
       if (this.room !== room) {
         clearInterval(timer);
@@ -452,11 +492,17 @@ export class GameClient {
       lastCheck = now;
       if (wasAsleep || this.snapshot.isReconnecting) {
         lastHeard = now;
+        askedAt = null;
       }
       if (now - lastHeard > SILENCE_LIMIT_MS) {
         room.connection.close(CloseCode.MAY_TRY_RECONNECT);
-      } else if (now - lastHeard > SILENCE_CHECK_MS / 2 || wasAsleep) {
-        room.ping(heard);
+      } else if (askedAt === null) {
+        if (!this.snapshot.isReconnecting) {
+          ask();
+        }
+      } else {
+        // Still waiting, so it is at least this slow.
+        this.setPing(Math.round(now - askedAt));
       }
     }, SILENCE_CHECK_MS);
   }

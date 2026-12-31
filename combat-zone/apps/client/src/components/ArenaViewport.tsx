@@ -57,6 +57,7 @@ import { DeathScreen, type KillerInfo } from "./hud/DeathScreen";
 import { FireMarks } from "./hud/FireMarks";
 import { KillFeed } from "./hud/KillFeed";
 import { MiniMap } from "./hud/MiniMap";
+import type { SubscribePing } from "./hud/PingHud";
 import { ScoreHud } from "./hud/ScoreHud";
 import { Scoreboard } from "./hud/Scoreboard";
 import { TouchControls } from "./hud/TouchControls";
@@ -109,6 +110,7 @@ export interface ArenaViewportProps {
   countdownEndsAtMs?: number;
   matchEndsAtMs?: number;
   matchResult?: MatchResult | null;
+  subscribePing: SubscribePing;
   onMovementInput?: (input: MovementInput) => void;
   onWeaponSwitchRequest?: (weaponId: WeaponId) => void;
   onWeaponReloadRequest?: () => void;
@@ -153,6 +155,7 @@ export function ArenaViewport({
   countdownEndsAtMs = 0,
   matchEndsAtMs = 0,
   matchResult = null,
+  subscribePing,
   onMovementInput,
   onWeaponSwitchRequest,
   onWeaponReloadRequest,
@@ -812,6 +815,7 @@ export function ArenaViewport({
           score={localPlayer?.score ?? 0}
           rivals={remotePlayers}
           matchEndsAtMs={matchEndsAtMs}
+          subscribePing={subscribePing}
         />
       )}
 

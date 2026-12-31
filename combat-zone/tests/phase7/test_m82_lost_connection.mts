@@ -218,6 +218,54 @@ async function restartOnSlowHost() {
   void friend.disconnect();
 }
 
+/** Passes everything on, half of `delay.ms` later each way. */
+async function startFarHost(serverPort: number, delay: { ms: number }): Promise<number> {
+  const port = nextPort++;
+  const host = net.createServer((client) => {
+    const server = net.connect(serverPort, "localhost");
+    client.on("data", (data) => setTimeout(() => server.write(data), delay.ms / 2));
+    server.on("data", (data) => setTimeout(() => client.write(data), delay.ms / 2));
+    server.on("close", () => client.destroy());
+    client.on("close", () => server.destroy());
+    client.on("error", () => server.destroy());
+    server.on("error", () => {});
+  });
+  await new Promise<void>((resolve) => host.listen(port, resolve));
+  return port;
+}
+
+async function livePing() {
+  const port = nextPort++;
+  await startServer(port);
+  const delay = { ms: 160 };
+  const { host, friend } = await lobby(await startFarHost(port, delay));
+  let ping: number | null = null;
+  const shown: (number | null)[] = [];
+  const stop = host.subscribePing((ms) => shown.push((ping = ms)));
+  await until(() => ping !== null, "first ping");
+  assert.ok(ping! >= 155 && ping! < 260, `Measures the real delay, got ${ping}`);
+
+  // A busy match keeps measuring, and follows the connection
+  host.sendReadyState(true);
+  friend.sendReadyState(true);
+  await until(() => state(host) === "IN_PROGRESS", "match on");
+  delay.ms = 40;
+  await until(() => ping !== null && ping < 120, "faster again");
+  assert.ok(ping! >= 35, `Got ${ping}`);
+
+  // Unknown while away, then measured again
+  shown.length = 0;
+  drop(host);
+  await until(() => host.getSnapshot().isReconnecting, "dropped");
+  assert.equal(ping, null);
+  await until(() => !host.getSnapshot().isReconnecting, "back");
+  await until(() => ping !== null, "ping after a drop");
+  await sleep(3500);
+  assert.ok(shown.every((ms) => ms === null || ms < 400), `Stays right: ${shown}`);
+  stop();
+  await Promise.all([host.disconnect(), friend.disconnect()]);
+}
+
 let failures = 0;
 try {
   const checks = {
@@ -228,6 +276,7 @@ try {
     "Server shut down": restart("SIGTERM"),
     "Leaving through a slow host": leaveOnSlowHost(),
     "Restart behind a slow host": restartOnSlowHost(),
+    "Live ping": livePing(),
   };
   const results = await Promise.allSettled(Object.values(checks));
   Object.keys(checks).forEach((name, i) => {

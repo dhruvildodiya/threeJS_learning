@@ -558,6 +558,18 @@ input {
   color: var(--ink-soft);
 }
 
+.score-clock .ping {
+  margin-top: 0.15rem;
+}
+
+.score-clock .ping-slow {
+  color: var(--headshot);
+}
+
+.score-clock .ping-bad {
+  color: var(--danger);
+}
+
 .match-timer {
   font-size: 1.7rem;
   font-weight: 800;

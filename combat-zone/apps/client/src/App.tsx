@@ -4,6 +4,7 @@ import {
   readInvite,
   showRoomInAddress,
 } from "./components/menus/inviteLink";
+import type { SubscribePing } from "./components/hud/PingHud";
 import { Lobby, describeWait } from "./components/menus/Lobby";
 import { PauseMenu } from "./components/menus/PauseMenu";
 import { Results } from "./components/menus/Results";
@@ -74,6 +75,10 @@ function titleStage(characterId: number): StageView {
 
 export function App() {
   const client = useMemo(() => new GameClient(), []);
+  const subscribePing = useCallback<SubscribePing>(
+    (listener) => client.subscribePing(listener),
+    [client]
+  );
   const [snapshot, setSnapshot] = useState<GameClientSnapshot>(() =>
     client.getSnapshot()
   );
@@ -273,6 +278,7 @@ export function App() {
         countdownEndsAtMs={room?.countdownEndsAtMs ?? 0}
         matchEndsAtMs={room?.matchEndsAtMs ?? 0}
         matchResult={matchResult}
+        subscribePing={subscribePing}
         onMovementInput={(input) => {
           client.sendMovementInput(input);
         }}
