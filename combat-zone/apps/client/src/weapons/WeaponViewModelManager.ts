@@ -10,6 +10,8 @@ const OBSTRUCTION_MIN_DISTANCE = 0.35;
 
 /** How far aiming brings a weapon towards the eye, in metres. */
 const ADS_PULL = 0.05;
+/** How far the gun tips over in a full lean, in radians. */
+const PEEK_TILT = 0.2;
 /** Where a stand-in box sits when a model cannot be loaded. */
 const PLACEHOLDER_POSITION = new THREE.Vector3(0.28, -0.24, -0.48);
 const PLACEHOLDER_SCALE = 0.36;
@@ -154,6 +156,11 @@ export class WeaponViewModelManager {
 
   setLensScale(scale: number): void {
     this.lens.scale.set(1, 1, scale);
+  }
+
+  /** Tips the gun around the middle of the screen, so its sight stays there. */
+  setPeek(peek: number): void {
+    this.lens.rotation.z = -PEEK_TILT * peek;
   }
 
   isSwitching(): boolean {

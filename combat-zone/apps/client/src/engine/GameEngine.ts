@@ -1501,6 +1501,7 @@ export class GameEngine {
         const { speed, grounded, sprinting, crouching } =
           controller.getTelemetry();
         this.weaponViewModels.setMovement(speed, grounded, deltaSeconds);
+        this.weaponViewModels.setPeek(controller.getPeek());
         if (grounded && !crouching && speed > 1) {
           this.stepDistance += speed * deltaSeconds;
           if (this.stepDistance >= 1.9) {

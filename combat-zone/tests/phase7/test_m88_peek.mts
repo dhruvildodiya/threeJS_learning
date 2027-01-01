@@ -100,6 +100,8 @@ for (let step = 0; step < 9000; step++) {
   assert.ok(fired.accepted, JSON.stringify(fired));
   const { originX, originY, originZ } = fired.shotEvent;
   const eye = camera.camera.position;
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.camera.quaternion);
+  assert.ok(Math.abs(right.y) < 1e-6, "The horizon stays level");
   compared++;
   worst = Math.max(worst, eye.distanceTo(new THREE.Vector3(originX, originY, originZ)));
   if (Math.abs(state.peek) < 0.99) stopped++;
