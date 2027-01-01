@@ -5,6 +5,8 @@ export interface StagePlate {
   readonly key: string;
   readonly name: string;
   readonly note: string;
+  /** Which team they are on, in a team match. */
+  readonly side?: "Your team" | "Opponents";
   readonly isReady: boolean;
 }
 
@@ -46,6 +48,11 @@ export function StagePlates({ plates, engineApiRef }: StagePlatesProps) {
             }
           }}
         >
+          {plate.side && (
+            <em className={plate.side === "Your team" ? "plate-own" : undefined}>
+              {plate.side}
+            </em>
+          )}
           <strong>{plate.name}</strong>
           <span className={plate.isReady ? "plate-ready" : undefined}>
             {plate.note}

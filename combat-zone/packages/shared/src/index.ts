@@ -1,3 +1,4 @@
+import type { GameMode } from "./gameMode.js";
 import type { MatchResult, MatchState } from "./matchState.js";
 
 export const GAME_ROOM_NAME = "game_room" as const;
@@ -44,6 +45,8 @@ export interface PlayerStateSnapshot {
   /** False while their place is held after a lost connection. */
   readonly isConnected: boolean;
   readonly rematchVote: boolean;
+  /** 1 or 2, or 0 while everyone plays for themselves. */
+  readonly team: number;
 }
 
 export interface RoomSummary {
@@ -63,11 +66,30 @@ export interface RoomSummary {
   readonly rematchVoteCount: number;
   readonly rematchRequiredVotes: number;
   readonly canRematch: boolean;
+  readonly mode: GameMode;
+  /** Only friends' rooms can change the mode, and only their host. */
+  readonly isPrivate: boolean;
+  readonly hostId: string;
+  /** Kills of team 1 and team 2; players who left still count. */
+  readonly teamScores: readonly [number, number];
   readonly localPlayer: PlayerStateSnapshot | null;
   readonly remotePlayers: readonly PlayerStateSnapshot[];
   readonly players: readonly PlayerStateSnapshot[];
 }
 
+export {
+  areTeammates,
+  countTeam,
+  GAME_MODE_MESSAGE,
+  GAME_MODES,
+  GameModeRequestSchema,
+  GameModeSchema,
+  TEAM_MESSAGE,
+  TeamRequestSchema,
+  TEAMS,
+  type GameMode,
+  type Team,
+} from "./gameMode.js";
 export { PLAYER_NAME_MAX_LENGTH, sanitizePlayerName } from "./playerName.js";
 export {
   CHARACTER_COUNT,

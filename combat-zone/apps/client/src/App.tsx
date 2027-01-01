@@ -13,6 +13,7 @@ import { useMenuSounds } from "./components/menus/useMenuSounds";
 import { TitleScreen } from "./components/menus/TitleScreen";
 import type { MenuSound } from "./audio/menuSounds";
 import { resolveMatchResultHeader } from "./players/matchResultsUtils";
+import { lineUp } from "./players/teams";
 import type { StageView } from "./engine/MenuStage";
 import {
   GameClient,
@@ -28,7 +29,7 @@ function lobbyStage(room: RoomSummary): StageView {
   return {
     layout: "lobby",
     slots: room.maxPlayers,
-    members: room.players.map((player) => ({
+    members: lineUp(room).map((player) => ({
       key: player.sessionId,
       characterId: player.characterId,
       weaponId: "pulse_rifle",
@@ -56,7 +57,11 @@ function resultsStage(room: RoomSummary, matchResult: MatchResult): StageView {
     layout: "lobby",
     slots: members.length,
     // Like a podium: the winner in the middle once there are enough players.
-    members: rest.length > 0 ? [second, first, ...rest] : members,
+    members: matchResult.teamScores
+      ? [...members].sort((a, b) => Number(b.isInFront) - Number(a.isInFront))
+      : rest.length > 0
+        ? [second, first, ...rest]
+        : members,
   };
 }
 
@@ -273,6 +278,8 @@ export function App() {
         localSessionId={snapshot.sessionId}
         isMultiplayerConnected={isConnected && !isWarmingUp}
         matchState={matchState}
+        mode={room?.mode}
+        teamScores={room?.teamScores}
         serverTick={room?.serverTick ?? null}
         isShowingResults={isShowingResults}
         countdownEndsAtMs={room?.countdownEndsAtMs ?? 0}
@@ -322,9 +329,9 @@ export function App() {
           isConnecting={snapshot.status === "connecting"}
           error={snapshot.error}
           invitedTo={invitedTo}
-          onQuickPlay={() => {
+          onQuickPlay={(mode) => {
             fillScreen();
-            startOnline((player) => client.joinOrCreate(player));
+            startOnline((player) => client.joinOrCreate(player, mode));
           }}
           onCreateRoom={() =>
             startOnline((player) => client.createPrivateRoom(player))
@@ -347,6 +354,8 @@ export function App() {
           onReady={(isReady) => {
             client.sendReadyState(isReady);
           }}
+          onModeChange={(mode) => client.sendGameMode(mode)}
+          onTeamChange={(team) => client.sendTeam(team)}
           onWarmUp={enterGame}
           onLeave={leaveRoom}
         />

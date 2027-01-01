@@ -17,7 +17,8 @@ const gameServer = new Server({
   },
 });
 
-gameServer.define(GAME_ROOM_NAME, GameRoom);
+// Quick play only joins rooms with the mode the player asked for.
+gameServer.define(GAME_ROOM_NAME, GameRoom).filterBy(["mode"]);
 
 void gameServer.listen(port).then(() => {
   console.log(`[CombatZone Server] Listening on port ${port}`);

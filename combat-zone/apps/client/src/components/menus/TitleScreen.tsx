@@ -1,4 +1,8 @@
-import { CHARACTER_COUNT, PLAYER_NAME_MAX_LENGTH } from "@combat-zone/shared";
+import {
+  CHARACTER_COUNT,
+  PLAYER_NAME_MAX_LENGTH,
+  type GameMode,
+} from "@combat-zone/shared";
 import { GAME_CONFIG } from "@combat-zone/game-config";
 import { useEffect, useState } from "react";
 import { PracticeChoice } from "./PracticeChoice";
@@ -11,7 +15,7 @@ export interface TitleScreenProps extends SettingsProps {
   readonly error: string | null;
   /** Room code from an invite link the player opened. */
   readonly invitedTo: string | null;
-  readonly onQuickPlay: () => void;
+  readonly onQuickPlay: (mode: GameMode) => void;
   readonly onCreateRoom: () => void;
   readonly onJoinRoom: (code: string) => void;
   readonly onPractice: () => void;
@@ -88,7 +92,7 @@ export function TitleScreen({
                 type="button"
                 className="menu-primary"
                 disabled={isConnecting}
-                onClick={onQuickPlay}
+                onClick={() => onQuickPlay("ffa")}
               >
                 {isConnecting ? "Finding a match..." : "Play"}
               </button>
@@ -98,9 +102,18 @@ export function TitleScreen({
                 <button
                   type="button"
                   disabled={isConnecting}
-                  onClick={onQuickPlay}
+                  onClick={() => onQuickPlay("ffa")}
                 >
                   Quick match instead
+                </button>
+              )}
+              {!invitedTo && (
+                <button
+                  type="button"
+                  disabled={isConnecting}
+                  onClick={() => onQuickPlay("teams")}
+                >
+                  Play 2v2 teams
                 </button>
               )}
               <button type="button" onClick={() => setPage("friends")}>

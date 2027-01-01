@@ -4,12 +4,26 @@ import { WeaponIcon } from "./WeaponIcon";
 export interface KillFeedProps {
   readonly entries: readonly KillFeedEntry[];
   readonly localSessionId: string | null;
+  readonly isTeammate: (sessionId: string) => boolean;
   readonly nameOf: (sessionId: string) => string;
 }
 
-export function KillFeed({ entries, localSessionId, nameOf }: KillFeedProps) {
+export function KillFeed({
+  entries,
+  localSessionId,
+  isTeammate,
+  nameOf,
+}: KillFeedProps) {
   const player = (sessionId: string) => (
-    <span className={sessionId === localSessionId ? "kill-feed-you" : undefined}>
+    <span
+      className={
+        sessionId === localSessionId
+          ? "kill-feed-you"
+          : isTeammate(sessionId)
+            ? "kill-feed-mate"
+            : undefined
+      }
+    >
       {nameOf(sessionId)}
     </span>
   );

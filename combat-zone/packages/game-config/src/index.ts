@@ -4,6 +4,9 @@ export interface GameConfig {
   readonly matchCountdownSeconds: number;
   readonly matchDurationSeconds: number;
   readonly matchScoreLimit: number;
+  readonly teamSize: number;
+  /** Kills a team needs together. */
+  readonly teamScoreLimit: number;
   readonly matchLowTimeWarningSeconds: number;
   readonly matchCriticalTimeWarningSeconds: number;
   readonly startingHealth: number;
@@ -16,6 +19,8 @@ export const GAME_CONFIG: GameConfig = {
   matchCountdownSeconds: 5,
   matchDurationSeconds: 300,
   matchScoreLimit: 20,
+  teamSize: 2,
+  teamScoreLimit: 30,
   matchLowTimeWarningSeconds: 30,
   matchCriticalTimeWarningSeconds: 10,
   startingHealth: 100,

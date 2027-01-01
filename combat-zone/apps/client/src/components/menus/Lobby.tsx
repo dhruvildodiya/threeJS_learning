@@ -1,6 +1,15 @@
-import type { RoomSummary } from "@combat-zone/shared";
+import {
+  areTeammates,
+  countTeam,
+  GAME_MODES,
+  type GameMode,
+  type RoomSummary,
+  type Team,
+} from "@combat-zone/shared";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { EngineApi } from "../ArenaViewport";
+import { describeGoal, lineUp, MODE_NAMES } from "../../players/teams";
+import { Choice } from "./Choice";
 import { inviteLinkFor } from "./inviteLink";
 import { StagePlates } from "./StagePlates";
 
@@ -8,6 +17,8 @@ export interface LobbyProps {
   readonly room: RoomSummary;
   readonly engineApiRef: RefObject<EngineApi | null>;
   readonly onReady: (isReady: boolean) => void;
+  readonly onModeChange: (mode: GameMode) => void;
+  readonly onTeamChange: (team: Team) => void;
   readonly onWarmUp: () => void;
   readonly onLeave: () => void;
 }
@@ -24,6 +35,14 @@ export function describeWait(room: RoomSummary): string {
   if (away) {
     return `Waiting for ${away.name} to reconnect`;
   }
+  if (room.mode === "teams") {
+    const [one, two] = ([1, 2] as const).map((team) =>
+      countTeam(room.players, team)
+    );
+    if (one !== two) {
+      return `Uneven teams: ${Math.max(one, two)} v ${Math.min(one, two)}`;
+    }
+  }
   const readyCount = room.players.filter((player) => player.isReady).length;
   return `${readyCount} of ${room.playerCount} ready`;
 }
@@ -32,16 +51,26 @@ export function Lobby({
   room,
   engineApiRef,
   onReady,
+  onModeChange,
+  onTeamChange,
   onWarmUp,
   onLeave,
 }: LobbyProps) {
   const isReady = room.localPlayer?.isReady ?? false;
+  const isHost = room.isPrivate && room.hostId === room.localPlayer?.sessionId;
+  const team = room.localPlayer?.team ?? 0;
   return (
     <div className="menu-overlay">
       <StagePlates
         engineApiRef={engineApiRef}
-        plates={room.players.map((player) => ({
+        plates={lineUp(room).map((player) => ({
           key: player.sessionId,
+          side:
+            room.mode !== "teams"
+              ? undefined
+              : areTeammates(player, room.localPlayer)
+                ? "Your team"
+                : "Opponents",
           name:
             player.sessionId === room.localPlayer?.sessionId
               ? `${player.name} (you)`
@@ -57,6 +86,23 @@ export function Lobby({
       <div className="menu-card">
         <h2>{describeWait(room)}</h2>
         <InviteLink code={room.roomId} />
+        {isHost && (
+          <div className="settings lobby-mode">
+            <Choice label="Mode">
+              {GAME_MODES.map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className="secondary"
+                  aria-pressed={room.mode === mode}
+                  onClick={() => onModeChange(mode)}
+                >
+                  {MODE_NAMES[mode]}
+                </button>
+              ))}
+            </Choice>
+          </div>
+        )}
         <button
           type="button"
           className="menu-primary"
@@ -70,9 +116,19 @@ export function Lobby({
           {isReady ? "Back to warm-up" : "Ready up"}
         </button>
         <p className="menu-hint">
-          Warm up in the arena until everyone is ready. The match pulls you in.
+          {isHost ? "" : `${MODE_NAMES[room.mode]}. `}
+          {describeGoal(room.mode)}. Warm up in the arena until everyone is
+          ready.
         </p>
         <nav className="menu-list" aria-label="Lobby">
+          {room.mode === "teams" && (
+            <button
+              type="button"
+              onClick={() => onTeamChange(team === 1 ? 2 : 1)}
+            >
+              Switch team
+            </button>
+          )}
           {isReady && (
             <button type="button" data-back onClick={() => onReady(false)}>
               Not ready yet

@@ -5,7 +5,7 @@ import {
   WEAPONS,
   type WeaponId,
 } from "@combat-zone/game-config";
-import type { ShotHitResult } from "@combat-zone/shared";
+import { areTeammates, type ShotHitResult } from "@combat-zone/shared";
 import type { PlayerState } from "../rooms/schema/GameRoomState.js";
 import type { ServerPhysicsWorld } from "../physics/ServerPhysicsWorld.js";
 import {
@@ -97,9 +97,15 @@ export class ServerHitDetection {
     const results: ShotHitResult[] = [];
     const isArena = (collider: { handle: number }): boolean =>
       !this.colliderToPlayer.has(collider.handle);
+    const shooter = players.get(shot.shooterSessionId);
     const targets = [...this.colliderToPlayer.values()].flatMap((id) => {
       const body = this.playerPhysics.getPlayer(id);
-      return id !== shot.shooterSessionId && players.get(id)?.isAlive && body
+      const player = players.get(id);
+      // Bullets pass through teammates, so nobody can block a friend's shot.
+      return id !== shot.shooterSessionId &&
+        player?.isAlive &&
+        !areTeammates(shooter, player) &&
+        body
         ? [{ id, body, cast: this.targetCaster(body) }]
         : [];
     });

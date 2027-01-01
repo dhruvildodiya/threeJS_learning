@@ -32,6 +32,11 @@ export class RematchManager {
   private readonly votes = new Set<string>();
   private isResetting = false;
 
+  constructor(
+    private readonly getMinPlayers: () => number = () =>
+      GAME_CONFIG.minPlayersToStart
+  ) {}
+
   setVote(
     sessionId: string,
     payload: unknown,
@@ -99,7 +104,7 @@ export class RematchManager {
     const requiredVotes = players.size;
     const canRematch =
       matchState === "FINISHED" &&
-      requiredVotes >= GAME_CONFIG.minPlayersToStart;
+      requiredVotes >= this.getMinPlayers();
     const approved =
       canRematch && !this.isResetting && voteCount === requiredVotes;
 

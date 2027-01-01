@@ -23,6 +23,8 @@ export interface ResultsLeaderboardRow {
   readonly isLocal: boolean;
   readonly isWinner: boolean;
   readonly isFirstPlace: boolean;
+  /** Missing when everyone played for themselves. */
+  readonly team?: number;
 }
 
 const END_REASON_LABELS: Readonly<Record<MatchEndReason, string>> = {
@@ -79,7 +81,8 @@ export function resolveMatchResultHeader(
     };
   }
 
-  if (matchResult.outcome === "WINNER" && matchResult.winnerIds.length === 1) {
+  if (matchResult.outcome === "WINNER" &&
+    (matchResult.teamScores || matchResult.winnerIds.length === 1)) {
     return {
       variant: "VICTORY",
       title: "VICTORY",
@@ -122,6 +125,7 @@ export function buildResultsLeaderboardRows(
         player.sessionId === localSessionId,
       isWinner: winnerSet.has(player.sessionId),
       isFirstPlace: rank === 1,
+      ...(player.team ? { team: player.team } : {}),
     });
   }
 

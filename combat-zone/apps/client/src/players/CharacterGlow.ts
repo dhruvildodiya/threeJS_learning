@@ -1,6 +1,7 @@
 import * as THREE from "three";
 
-const GLOW_COLOR = new THREE.Color(0xff0510);
+export const OPPONENT_GLOW = new THREE.Color(0xff0510);
+export const TEAMMATE_GLOW = new THREE.Color(0x0fe05a);
 /** Bright enough for the glow effect to pick up on high graphics. */
 const RIM_STRENGTH = 2.2;
 const OUTLINE_STRENGTH = 1.4;
@@ -8,15 +9,18 @@ const OUTLINE_STRENGTH = 1.4;
 const OUTLINE_WIDTH = 0.0028;
 
 /**
- * A red edge around a character, so it never blends into the arena. It is part
- * of the body: walls hide it like the rest of the character.
+ * A bright edge around a character, so it never blends into the arena: red for
+ * opponents, green for teammates. It is part of the body, so walls hide it.
  */
-export class OpponentGlow {
+export class CharacterGlow {
   private readonly rim = { value: RIM_STRENGTH };
   private readonly outlines: THREE.SkinnedMesh[] = [];
 
-  constructor(model: THREE.Object3D) {
-    const outline = createOutlineMaterial();
+  constructor(
+    model: THREE.Object3D,
+    private readonly color: THREE.Color = OPPONENT_GLOW
+  ) {
+    const outline = createOutlineMaterial(color);
     const bodies: THREE.SkinnedMesh[] = [];
     model.traverse((child) => {
       if (child instanceof THREE.SkinnedMesh) {
@@ -28,7 +32,7 @@ export class OpponentGlow {
         this.addRim(material);
       }
       const shell = new THREE.SkinnedMesh(body.geometry, outline);
-      shell.name = "OpponentOutline";
+      shell.name = "CharacterOutline";
       shell.bind(body.skeleton, body.bindMatrix);
       body.add(shell);
       this.outlines.push(shell);
@@ -46,7 +50,7 @@ export class OpponentGlow {
   private addRim(material: THREE.Material): void {
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uRim = this.rim;
-      shader.uniforms.uRimColor = { value: GLOW_COLOR };
+      shader.uniforms.uRimColor = { value: this.color };
       shader.fragmentShader = shader.fragmentShader
         .replace(
           "#include <common>",
@@ -61,14 +65,14 @@ export class OpponentGlow {
           totalEmissiveRadiance += uRimColor * uRim * pow(1.0 - facing, 3.0);`
         );
     };
-    material.customProgramCacheKey = () => "opponent-rim";
+    material.customProgramCacheKey = () => "character-rim";
   }
 }
 
 /** The back of a slightly larger body, which only shows around its edge. */
-function createOutlineMaterial(): THREE.MeshBasicMaterial {
+function createOutlineMaterial(color: THREE.Color): THREE.MeshBasicMaterial {
   const material = new THREE.MeshBasicMaterial({
-    color: GLOW_COLOR.clone().multiplyScalar(OUTLINE_STRENGTH),
+    color: color.clone().multiplyScalar(OUTLINE_STRENGTH),
     side: THREE.BackSide,
     fog: false,
   });
@@ -83,6 +87,6 @@ function createOutlineMaterial(): THREE.MeshBasicMaterial {
       gl_Position.xy += outward * gl_Position.w;`
     );
   };
-  material.customProgramCacheKey = () => "opponent-outline";
+  material.customProgramCacheKey = () => "character-outline";
   return material;
 }

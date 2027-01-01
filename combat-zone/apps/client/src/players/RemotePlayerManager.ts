@@ -1,4 +1,4 @@
-import type { PlayerStateSnapshot } from "@combat-zone/shared";
+import { areTeammates, type PlayerStateSnapshot } from "@combat-zone/shared";
 import * as THREE from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { AssetLoader } from "../engine/AssetLoader";
@@ -52,6 +52,7 @@ export class RemotePlayerManager {
   private abortController: AbortController | null = null;
   private latestRemotePlayers: readonly PlayerStateSnapshot[] = [];
   private latestLocalSessionId: string | null = null;
+  private localTeam = 0;
   private nextColorIndex = 0;
   private fixedDelayMs: number | null = null;
   private isDisposed = false;
@@ -65,6 +66,11 @@ export class RemotePlayerManager {
     this.assetLoader = assetLoader;
     this.interpolationDelay = new InterpolationDelay(interpolationDelayMs);
     this.viewClock = new ViewTickClock(interpolationDelayMs);
+  }
+
+  /** 0 while everyone plays for themselves. */
+  setLocalTeam(team: number): void {
+    this.localTeam = team;
   }
 
   setFootstepListener(listener: FootstepListener): void {
@@ -188,7 +194,11 @@ export class RemotePlayerManager {
           this.weaponModels,
           this.interpolationDelay.currentMs
         );
-        player.markAsOpponent();
+        if (areTeammates(snapshot, { team: this.localTeam })) {
+          player.markAsTeammate(snapshot.name);
+        } else {
+          player.markAsOpponent();
+        }
         this.players.set(snapshot.sessionId, player);
       }
 

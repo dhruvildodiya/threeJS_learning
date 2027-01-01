@@ -21,7 +21,9 @@ export function hasReachedScoreLimit(
 
 export function evaluateMatchResult(
   players: Map<string, PlayerState>,
-  endReason: MatchEndReason
+  endReason: MatchEndReason,
+  /** Kills of both teams in a team match. */
+  teamScores: readonly [number, number] | null = null
 ): MatchResult {
   const stats: MatchResultPlayerStat[] = [];
   for (const player of players.values()) {
@@ -32,6 +34,7 @@ export function evaluateMatchResult(
         kills: player.kills,
         deaths: player.deaths,
         score: player.score,
+        ...(teamScores ? { team: player.team } : {}),
       })
     );
   }
@@ -49,6 +52,30 @@ export function evaluateMatchResult(
       outcome: "DRAW" as MatchOutcome,
       winnerIds: Object.freeze([]),
       players: Object.freeze([]),
+    });
+  }
+
+  if (teamScores) {
+    const [one, two] = teamScores;
+    // Whoever stays behind wins, whatever the score was.
+    const winner =
+      endReason === "OPPONENTS_LEFT"
+        ? stats[0].team
+        : one === two
+          ? null
+          : one > two
+            ? 1
+            : 2;
+    return Object.freeze({
+      endReason,
+      outcome: (winner === null ? "DRAW" : "WINNER") as MatchOutcome,
+      winnerIds: Object.freeze(
+        stats
+          .filter(({ team }) => winner === null || team === winner)
+          .map(({ sessionId }) => sessionId)
+      ),
+      players: Object.freeze(stats),
+      teamScores: Object.freeze([one, two] as const),
     });
   }
 

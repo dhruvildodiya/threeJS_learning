@@ -4,6 +4,7 @@ import {
   buildResultsLeaderboardRows,
   resolveMatchResultHeader,
 } from "../../players/matchResultsUtils";
+import { splitTeams } from "../../players/teams";
 import { estimateServerNow } from "../../players/serverClock";
 import type { EngineApi } from "../ArenaViewport";
 import { StandingsTable } from "../hud/StandingsTable";
@@ -53,6 +54,14 @@ export function Results({
     [matchResult, localSessionId]
   );
 
+  const teams = matchResult.teamScores
+    ? splitTeams(
+        rows,
+        matchResult.teamScores,
+        rows.find((row) => row.isLocal)?.team ?? 0
+      )
+    : undefined;
+
   return (
     <div className="menu-overlay" role="dialog" aria-labelledby="results-title">
       <StagePlates
@@ -80,7 +89,7 @@ export function Results({
           )}
         </h1>
         <p className="menu-tagline">{header.endReasonLabel}</p>
-        <StandingsTable rows={rows} />
+        <StandingsTable rows={rows} teams={teams} />
         {room.canRematch && (
           <button
             type="button"

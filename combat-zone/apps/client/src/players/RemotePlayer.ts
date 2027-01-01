@@ -7,13 +7,15 @@ import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 import { disposeObject3D } from "../engine/disposal";
 import { CHARACTER_GRIPS, HELD_WEAPON_SCALE } from "./characterGrips";
 import { CharacterRig, type CharacterStance } from "./CharacterRig";
-import { OpponentGlow } from "./OpponentGlow";
+import { CharacterGlow, TEAMMATE_GLOW } from "./CharacterGlow";
+import { NameTag } from "./NameTag";
 import {
   DEFAULT_INTERPOLATION_DELAY_MS,
   RemoteSnapshotBuffer,
   type InterpolatedRemoteState,
   type RemotePlayerDiagnostics,
 } from "./RemoteSnapshotBuffer";
+import { TEAMMATE_COLOR } from "./teams";
 
 const STRIDE_METERS = 1.9;
 
@@ -47,7 +49,8 @@ export class RemotePlayer {
   private readonly snapshotBuffer: RemoteSnapshotBuffer;
   /** Null for the stand-in shown when a model failed to load. */
   private readonly rig: CharacterRig | null = null;
-  private glow: OpponentGlow | null = null;
+  private glow: CharacterGlow | null = null;
+  private nameTag: NameTag | null = null;
   private stance = STANDING;
   private reloadSeconds: number | null = null;
   private lastHealth = 0;
@@ -129,7 +132,16 @@ export class RemotePlayer {
 
   /** For the players to shoot at, not for a line-up in the menus. */
   markAsOpponent(): void {
-    this.glow ??= new OpponentGlow(this.rootGroup);
+    this.glow ??= new CharacterGlow(this.rootGroup);
+  }
+
+  markAsTeammate(name: string): void {
+    if (this.nameTag) {
+      return;
+    }
+    this.glow ??= new CharacterGlow(this.rootGroup, TEAMMATE_GLOW);
+    this.nameTag = new NameTag(name, TEAMMATE_COLOR);
+    this.rootGroup.add(this.nameTag.sprite);
   }
 
   setInterpolationDelay(delayMs: number): void {
@@ -195,6 +207,9 @@ export class RemotePlayer {
       );
       this.weaponMount.visible = interpolated.isAlive;
       this.glow?.setVisible(interpolated.isAlive);
+      if (this.nameTag) {
+        this.nameTag.sprite.visible = interpolated.isAlive;
+      }
       this.stance = this.readStance(interpolated, deltaSeconds);
       this.makeFootsteps(interpolated, deltaSeconds, onFootstep);
       this.blobShadow.visible = interpolated.isGrounded;
@@ -215,6 +230,7 @@ export class RemotePlayer {
       return;
     }
     this.isDisposed = true;
+    this.nameTag?.dispose();
     this.snapshotBuffer.clear();
     this.rig?.dispose();
     this.scene.remove(this.rootGroup);

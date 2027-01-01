@@ -240,6 +240,7 @@ export class PracticeBot {
       isReady: true,
       isConnected: true,
       rematchVote: false,
+      team: 0,
     };
   }
 

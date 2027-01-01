@@ -1,5 +1,7 @@
 import { GAME_CONFIG, type WeaponId } from "@combat-zone/game-config";
+import { areTeammates } from "@combat-zone/shared";
 import type {
+  GameMode,
   MatchResult,
   MatchState,
   MovementInput,
@@ -42,6 +44,7 @@ import {
   type KillFeedEntry,
 } from "../players/scoreboardUtils";
 import { KillAnnouncer } from "../players/killAnnouncer";
+import { describeGoal, splitTeams } from "../players/teams";
 import { estimateServerNow } from "../players/serverClock";
 import { PRACTICE_PLAYER_ID } from "../practice/BotMatch";
 import type { BotLevel } from "../practice/botSkill";
@@ -107,6 +110,8 @@ export interface ArenaViewportProps {
   localSessionId?: string | null;
   isMultiplayerConnected?: boolean;
   matchState?: MatchState;
+  mode?: GameMode;
+  teamScores?: readonly [number, number];
   countdownEndsAtMs?: number;
   matchEndsAtMs?: number;
   matchResult?: MatchResult | null;
@@ -152,6 +157,8 @@ export function ArenaViewport({
   localSessionId = null,
   isMultiplayerConnected = false,
   matchState = "WAITING",
+  mode = "ffa",
+  teamScores = [0, 0],
   countdownEndsAtMs = 0,
   matchEndsAtMs = 0,
   matchResult = null,
@@ -243,18 +250,26 @@ export function ArenaViewport({
   const isLocalAliveRef = useRef(false);
   const localPlayerRef = useRef(localPlayer);
   localPlayerRef.current = localPlayer;
+  const localTeam = localPlayer?.team ?? 0;
   const [envStatus, setEnvStatus] = useState<EnvironmentStatus>({
     source: "loading",
     modelUrl: DEFAULT_ARENA_MODEL_URL,
     message: `Loading ${DEFAULT_ARENA_MODEL_URL}...`,
   });
 
+  const isTeammate = (sessionId: string) =>
+    sessionId !== localSessionIdRef.current &&
+    areTeammates(
+      playersRef.current.find((p) => p.sessionId === sessionId),
+      localPlayerRef.current
+    );
   const isFightOn = () =>
     hasBotsRef.current || matchStateRef.current === "IN_PROGRESS";
   /** The same for a match and for the bots; only the sender differs. */
   const combatHandlers = {
     shot: (event: WeaponShotEvent) => {
-      if (isFightOn()) {
+      // Friendly bullets are no danger, and teammates show on the map anyway.
+      if (isFightOn() && !isTeammate(event.shooterSessionId)) {
         const pose = isLocalAliveRef.current
           ? (engineRef.current?.getViewPose() ?? null)
           : null;
@@ -475,6 +490,17 @@ export function ArenaViewport({
     () => engineRef.current?.getViewPose() ?? null,
     []
   );
+  const getTeammates = useCallback(
+    () =>
+      playersRef.current.flatMap((player) =>
+        player.isAlive &&
+        player.sessionId !== localPlayerRef.current?.sessionId &&
+        areTeammates(player, localPlayerRef.current)
+          ? [{ x: player.positionX, z: player.positionZ }]
+          : []
+      ),
+    []
+  );
   const getArena = useCallback(
     () => engineRef.current?.getArenaMap() ?? null,
     []
@@ -521,9 +547,17 @@ export function ArenaViewport({
         ? remotePlayers
         : [],
       localSessionId,
-      serverTick
+      serverTick,
+      localTeam
     );
-  }, [remotePlayers, localSessionId, serverTick, matchState, isShowingResults]);
+  }, [
+    remotePlayers,
+    localSessionId,
+    serverTick,
+    localTeam,
+    matchState,
+    isShowingResults,
+  ]);
 
   useEffect(() => {
     engineRef.current?.syncLocalPlayerState(
@@ -814,6 +848,9 @@ export function ArenaViewport({
         <ScoreHud
           score={localPlayer?.score ?? 0}
           rivals={remotePlayers}
+          teams={
+            mode === "teams" ? splitTeams([], teamScores, localTeam) : null
+          }
           matchEndsAtMs={matchEndsAtMs}
           subscribePing={subscribePing}
         />
@@ -876,7 +913,7 @@ export function ArenaViewport({
       {isMultiplayerConnected && matchState === "COUNTDOWN" && countdownDisplay !== null && (
         <div className="match-countdown-overlay" role="status" aria-live="assertive">
           <div className="match-countdown-label">
-            First to {GAME_CONFIG.matchScoreLimit} kills
+            {describeGoal(mode)}
           </div>
           <div key={countdownDisplay} className="match-countdown-number">
             {countdownDisplay}
@@ -903,12 +940,18 @@ export function ArenaViewport({
         <KillFeed
           entries={killFeed}
           localSessionId={localId}
+          isTeammate={isTeammate}
           nameOf={nameOf}
         />
       )}
 
       {!isShowingResults && isMultiplayerConnected && isScoreboardOpen && (
-        <Scoreboard players={players} localSessionId={localSessionId} />
+        <Scoreboard
+          players={players}
+          localSessionId={localSessionId}
+          mode={mode}
+          teamScores={teamScores}
+        />
       )}
 
       {cameraMode === "fps" && damageFlashActive && (
@@ -932,6 +975,7 @@ export function ArenaViewport({
           getPose={getPose}
           getArena={getArena}
           fire={fireRef.current}
+          getTeammates={getTeammates}
           layout={isTouch ? settings.touchLayout : null}
         />
       )}

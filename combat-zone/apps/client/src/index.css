@@ -10,6 +10,7 @@
   --ready: #58e6f2;
   --danger: #ff5a4f;
   --headshot: #ffd23d;
+  --teammate: #4ade80;
   --ink: #f1f5fb;
   --ink-soft: #c3cede;
   --field: rgba(9, 14, 27, 0.72);
@@ -636,6 +637,10 @@ input {
   color: var(--accent);
 }
 
+.kill-feed-mate {
+  color: var(--teammate);
+}
+
 .kill-feed-means {
   display: inline-flex;
   align-items: center;
@@ -701,6 +706,14 @@ input {
 .standings-rank {
   width: 2.2rem;
   color: var(--ink-soft);
+}
+
+.standings .standings-team > * {
+  padding-top: 0.9rem;
+  font-size: 1.05rem;
+  font-weight: 800;
+  border-top: 0;
+  color: var(--ink);
 }
 
 .standings-you td {
@@ -1226,7 +1239,7 @@ input:focus-visible {
   outline-offset: 2px;
 }
 
-.menu-card:has(.settings) {
+.menu-card:has(.settings:not(.lobby-mode)) {
   width: min(430px, 100%);
 }
 
@@ -1238,9 +1251,17 @@ input:focus-visible {
   min-height: 27rem;
 }
 
-.practice-choice {
+.practice-choice,
+.lobby-mode {
   min-height: 0;
+}
+
+.practice-choice {
   margin-bottom: 0.6rem;
+}
+
+.lobby-mode .setting {
+  grid-template-columns: 3.2rem 1fr;
 }
 
 .settings-tabs {
@@ -1441,6 +1462,17 @@ input:focus-visible {
   max-width: 10rem;
   text-align: center;
   text-shadow: 0 1px 6px rgba(4, 7, 15, 0.95);
+}
+
+.stage-plates em {
+  font-style: normal;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--danger);
+}
+
+.stage-plates .plate-own {
+  color: var(--teammate);
 }
 
 .stage-plates strong {
@@ -2112,7 +2144,49 @@ body:has(.touch) {
     gap: 0.5rem;
   }
 
-  .touch .menu-card:has(.settings) {
+  /* Two teams and the buttons below them fit without scrolling. */
+  .touch .standings {
+    font-size: 0.9rem;
+    line-height: 1.15;
+  }
+
+  .touch .standings th,
+  .touch .standings td {
+    padding: 0.22rem 0.4rem;
+  }
+
+  .touch .standings .num {
+    width: 3.4rem;
+  }
+
+  .touch .standings-rank {
+    width: 1.6rem;
+  }
+
+  .touch .standings .standings-team > * {
+    padding-top: 0.4rem;
+    font-size: 0.95rem;
+  }
+
+  .touch .lobby-mode .setting {
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+
+  .touch .lobby-mode .setting > span {
+    display: none;
+  }
+
+  .touch .lobby-mode .setting-choice {
+    grid-column: 1;
+  }
+
+  .touch .lobby-mode .setting-choice button {
+    font-size: 0.85rem;
+    white-space: nowrap;
+  }
+
+  .touch .menu-card:has(.settings:not(.lobby-mode)) {
     width: min(26rem, 60%);
   }
 

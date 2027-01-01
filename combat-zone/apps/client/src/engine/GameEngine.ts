@@ -451,6 +451,7 @@ export class GameEngine {
       this.spawnPoints.map(({ position }) => position)
     );
     this.combatEvents.reset();
+    this.remotePlayers.setLocalTeam(0);
     this.remotePlayers.setFixedDelay(BOT_DELAY_MS);
     this.botMatch = new BotMatch(
       this.physicsWorld,
@@ -729,13 +730,15 @@ export class GameEngine {
   syncRemotePlayers(
     remotePlayers: readonly PlayerStateSnapshot[],
     localSessionId: string | null,
-    serverTick: number | null = null
+    serverTick: number | null = null,
+    localTeam = 0
   ): void {
     // The bots are drawn as remote players too, and come from here.
     if (this.isDisposed || this.botMatch) {
       return;
     }
     this.localSessionId = localSessionId;
+    this.remotePlayers.setLocalTeam(localTeam);
     this.remotePlayers.syncPlayers(remotePlayers, localSessionId, serverTick);
   }
 

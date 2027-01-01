@@ -9,10 +9,32 @@ export interface StandingsRow {
 
 export interface StandingsTableProps {
   readonly rows: readonly StandingsRow[];
+  /** In a team match, instead of one list for everyone. */
+  readonly teams?: readonly {
+    readonly title: string;
+    readonly score: number;
+    readonly members: readonly StandingsRow[];
+  }[];
 }
 
 /** Shared by the scoreboard during a match and the results after it. */
-export function StandingsTable({ rows }: StandingsTableProps) {
+export function StandingsTable({ rows, teams }: StandingsTableProps) {
+  const row = (entry: StandingsRow, rank: number) => (
+    <tr
+      key={entry.sessionId}
+      className={entry.isLocal ? "standings-you" : undefined}
+    >
+      <td className="standings-rank">{rank}</td>
+      <td>
+        {entry.displayName}
+        {entry.isLocal && " (you)"}
+      </td>
+      <td className="num">
+        <strong>{entry.kills}</strong>
+      </td>
+      <td className="num">{entry.deaths}</td>
+    </tr>
+  );
   return (
     <table className="standings">
       <thead>
@@ -25,24 +47,24 @@ export function StandingsTable({ rows }: StandingsTableProps) {
           <th className="num">Deaths</th>
         </tr>
       </thead>
-      <tbody>
-        {rows.map((row) => (
-          <tr
-            key={row.sessionId}
-            className={row.isLocal ? "standings-you" : undefined}
-          >
-            <td className="standings-rank">{row.rank}</td>
-            <td>
-              {row.displayName}
-              {row.isLocal && " (you)"}
-            </td>
-            <td className="num">
-              <strong>{row.kills}</strong>
-            </td>
-            <td className="num">{row.deaths}</td>
-          </tr>
-        ))}
-      </tbody>
+      {teams ? (
+        teams.map(({ title, score, members }) => (
+          <tbody key={title}>
+            <tr className="standings-team">
+              <th colSpan={2} scope="rowgroup">
+                {title}
+              </th>
+              <td className="num">
+                <strong>{score}</strong>
+              </td>
+              <td />
+            </tr>
+            {members.map((entry, index) => row(entry, index + 1))}
+          </tbody>
+        ))
+      ) : (
+        <tbody>{rows.map((entry) => row(entry, entry.rank))}</tbody>
+      )}
     </table>
   );
 }

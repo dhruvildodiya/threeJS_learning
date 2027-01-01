@@ -9,6 +9,9 @@ import {
 } from "@combat-zone/game-config";
 import {
   CHARACTER_COUNT,
+  GAME_MODE_MESSAGE,
+  GameModeRequestSchema,
+  GameModeSchema,
   MOVEMENT_INPUT_MESSAGE,
   OWNER_WEAPON_STATE_MESSAGE,
   PLAYER_DAMAGED_MESSAGE,
@@ -17,11 +20,15 @@ import {
   PLAYER_RESPAWNED_MESSAGE,
   REMATCH_VOTE_MESSAGE,
   SHOT_HIT_CONFIRMED_MESSAGE,
+  TEAM_MESSAGE,
+  TEAMS,
+  TeamRequestSchema,
   WEAPON_FIRE_MESSAGE,
   WEAPON_RELOAD_MESSAGE,
   WEAPON_SHOT_EVENT_MESSAGE,
   WEAPON_STATE_SYNC_MESSAGE,
   WEAPON_SWITCH_MESSAGE,
+  countTeam,
   createRoomCode,
   sanitizePlayerName,
   type MatchState,
@@ -69,19 +76,30 @@ export class GameRoom extends Room {
   private readonly vitals = new ServerVitals();
   private readonly scoreManager = new ServerScoreManager();
   private readonly matchManager = new MatchManager();
-  private readonly rematchManager = new RematchManager();
+  private readonly rematchManager = new RematchManager(() =>
+    this.matchManager.getMinPlayers()
+  );
   private isDisposed = false;
 
-  override async onCreate(options?: { isPrivate?: unknown }): Promise<void> {
+  override async onCreate(options?: {
+    isPrivate?: unknown;
+    mode?: unknown;
+  }): Promise<void> {
     do {
       this.roomId = createRoomCode();
     } while (matchMaker.getLocalRoomById(this.roomId));
     if (options?.isPrivate === true) {
       // Friends join by code or link; quick play must not fill the room.
+      this.state.isPrivate = true;
       await this.setPrivate(true);
     }
+    const mode = GameModeSchema.safeParse(options?.mode);
+    if (mode.success) {
+      this.matchManager.setMode(mode.data);
+    }
     this.maxClients = GAME_CONFIG.maxPlayersPerRoom;
-    this.state.minPlayers = GAME_CONFIG.minPlayersToStart;
+    this.state.mode = this.matchManager.getMode();
+    this.state.minPlayers = this.matchManager.getMinPlayers();
     this.state.maxPlayers = GAME_CONFIG.maxPlayersPerRoom;
     this.state.matchId = this.matchManager.getMatchId();
     this.state.matchState = this.matchManager.getState();
@@ -127,6 +145,45 @@ export class GameRoom extends Room {
       if (!result.ok) {
         return;
       }
+      this.updateLobbyEligibility();
+    });
+
+    this.onMessage(GAME_MODE_MESSAGE, (client, payload: unknown) => {
+      const request = GameModeRequestSchema.safeParse(payload);
+      const host = this.state.players.get(client.sessionId);
+      if (
+        !request.success ||
+        !host ||
+        !this.state.isPrivate ||
+        client.sessionId !== this.state.hostId ||
+        !this.matchManager.setMode(request.data.mode)
+      ) {
+        return;
+      }
+      for (const player of this.state.players.values()) {
+        player.team = 0;
+      }
+      for (const player of this.state.players.values()) {
+        player.team = this.pickTeam();
+      }
+      // Gives the host a moment to look before everyone else's ready counts.
+      host.isReady = false;
+      this.updateLobbyEligibility();
+    });
+
+    this.onMessage(TEAM_MESSAGE, (client, payload: unknown) => {
+      const request = TeamRequestSchema.safeParse(payload);
+      const player = this.state.players.get(client.sessionId);
+      if (
+        !request.success ||
+        !player ||
+        this.matchManager.getMode() !== "teams" ||
+        this.matchManager.getState() !== "WAITING"
+      ) {
+        return;
+      }
+      // Uneven for a moment is fine: that is how full teams trade players.
+      player.team = request.data.team;
       this.updateLobbyEligibility();
     });
 
@@ -296,6 +353,10 @@ export class GameRoom extends Room {
         if (!scored) {
           continue;
         }
+        this.matchManager.recordTeamKill(
+          this.state.players.get(eliminated.attackerSessionId)?.team ?? 0
+        );
+        this.syncTeamScores();
         this.inputBuffer.removePlayer(eliminated.eliminatedSessionId);
         const reloadCancelled = this.weaponStateManager.cancelReload(
           eliminated.eliminatedSessionId
@@ -392,7 +453,8 @@ export class GameRoom extends Room {
     client: Client,
     options?: { name?: unknown; characterId?: unknown }
   ): void {
-    const spawn = this.pickJoinSpawn(client.sessionId);
+    const team = this.pickTeam();
+    const spawn = this.pickJoinSpawn(client.sessionId, team);
 
     const playerBody = this.playerPhysics?.createPlayer(client.sessionId, spawn);
     if (playerBody) {
@@ -412,6 +474,7 @@ export class GameRoom extends Room {
 
     const player = new PlayerState();
     player.sessionId = client.sessionId;
+    player.team = team;
     player.name = this.pickPlayerName(options?.name);
     player.characterId = this.pickCharacterId(options?.characterId);
     player.joinedAt = Date.now();
@@ -506,7 +569,7 @@ export class GameRoom extends Room {
     if (
       this.matchManager.isMatchInProgress() &&
       this.state.players.size > 0 &&
-      this.state.players.size < GAME_CONFIG.minPlayersToStart
+      !this.matchManager.hasOpponents(this.state.players)
     ) {
       this.matchManager.completeMatch("OPPONENTS_LEFT", this.state.players);
       this.enterFinishedState();
@@ -562,14 +625,8 @@ export class GameRoom extends Room {
       this.state.players,
       sessionId
     );
-    const feet = this.playerPhysics?.respawnPlayer(sessionId, spawn) ?? {
-      x: spawn.x,
-      y: spawn.y,
-      z: spawn.z,
-    };
-
     this.inputBuffer.removePlayer(sessionId);
-    this.movementController?.resetPlayer(sessionId, spawn.yaw, spawn.pitch);
+    const feet = this.moveToSpawn(sessionId, player, spawn);
     const restoredWeapons = this.weaponStateManager.resetPlayer(
       sessionId,
       true
@@ -578,23 +635,9 @@ export class GameRoom extends Room {
     this.damageManager.resetPlayer(sessionId);
     this.scoreManager.markRespawned(sessionId);
 
-    player.positionX = feet.x;
-    player.positionY = feet.y;
-    player.positionZ = feet.z;
-    player.velocityX = 0;
-    player.velocityY = 0;
-    player.velocityZ = 0;
-    player.yaw = spawn.yaw;
-    player.pitch = spawn.pitch;
     player.health = player.maxHealth;
-    player.isMoving = false;
-    player.isSprinting = false;
-    player.isCrouching = false;
-    player.peek = 0;
-    player.isGrounded = false;
     player.isAlive = true;
     this.vitals.protect(player);
-    player.lastProcessedInputSequence = -1;
     if (restoredWeapons) {
       player.equippedWeaponId = restoredWeapons.equippedWeaponId;
       player.isReloading = restoredWeapons.isReloading;
@@ -614,6 +657,31 @@ export class GameRoom extends Room {
       pitch: spawn.pitch,
     };
     this.broadcast(PLAYER_RESPAWNED_MESSAGE, respawnEvent);
+  }
+
+  /** Puts a player down at a corner, standing still. */
+  private moveToSpawn(
+    sessionId: string,
+    player: PlayerState,
+    spawn: ArenaSpawnConfig
+  ): { x: number; y: number; z: number } {
+    const feet = this.playerPhysics?.respawnPlayer(sessionId, spawn) ?? spawn;
+    this.movementController?.resetPlayer(sessionId, spawn.yaw, spawn.pitch);
+    player.positionX = feet.x;
+    player.positionY = feet.y;
+    player.positionZ = feet.z;
+    player.velocityX = 0;
+    player.velocityY = 0;
+    player.velocityZ = 0;
+    player.yaw = spawn.yaw;
+    player.pitch = spawn.pitch;
+    player.isMoving = false;
+    player.isSprinting = false;
+    player.isCrouching = false;
+    player.peek = 0;
+    player.isGrounded = false;
+    player.lastProcessedInputSequence = -1;
+    return feet;
   }
 
   /** Everyone voted for it, so nobody has to ready up again. */
@@ -658,31 +726,12 @@ export class GameRoom extends Room {
           ARENA_SPAWN_POINTS[spawnIndex % ARENA_SPAWN_POINTS.length];
         spawnIndex++;
 
-        const feet = this.playerPhysics?.respawnPlayer(sessionId, spawn) ?? {
-          x: spawn.x,
-          y: spawn.y,
-          z: spawn.z,
-        };
-        this.movementController?.resetPlayer(sessionId, spawn.yaw, spawn.pitch);
+        this.moveToSpawn(sessionId, player, spawn);
         const restoredWeapons = this.weaponStateManager.resetPlayer(sessionId);
         this.scoreManager.initializePlayer(player);
 
-        player.positionX = feet.x;
-        player.positionY = feet.y;
-        player.positionZ = feet.z;
-        player.velocityX = 0;
-        player.velocityY = 0;
-        player.velocityZ = 0;
-        player.yaw = spawn.yaw;
-        player.pitch = spawn.pitch;
         player.health = player.maxHealth;
-        player.isMoving = false;
-        player.isSprinting = false;
-        player.isCrouching = false;
-        player.peek = 0;
-        player.isGrounded = false;
         player.isAlive = true;
-        player.lastProcessedInputSequence = -1;
         player.isReady = false;
         player.rematchVote = false;
         if (restoredWeapons) {
@@ -743,9 +792,44 @@ export class GameRoom extends Room {
     );
   }
 
-  private pickJoinSpawn(sessionId: string): ArenaSpawnConfig {
+  /** The team that needs someone most; 0 when there are no teams. */
+  private pickTeam(): number {
+    if (this.matchManager.getMode() !== "teams") {
+      return 0;
+    }
+    const [one, two] = TEAMS.map((team) =>
+      countTeam(this.state.players.values(), team)
+    );
+    return two < one ? 2 : 1;
+  }
+
+  /** Teams start on their own side of the arena, one corner for each player. */
+  private placeTeams(): void {
+    for (const team of TEAMS) {
+      const corners = ARENA_SPAWN_POINTS.filter(
+        (spawn) => spawn.z < 0 === (team === 1)
+      );
+      for (const [sessionId, player] of this.state.players.entries()) {
+        if (player.team === team) {
+          this.moveToSpawn(sessionId, player, corners.shift() ?? ARENA_SPAWN_POINTS[0]);
+        }
+      }
+    }
+  }
+
+  private syncTeamScores(): void {
+    [this.state.teamOneScore, this.state.teamTwoScore] =
+      this.matchManager.getTeamScores();
+  }
+
+  private pickJoinSpawn(sessionId: string, team: number): ArenaSpawnConfig {
     if (this.matchManager.isMatchInProgress()) {
-      return this.respawnManager.selectSpawnPoint(this.state.players, sessionId);
+      const newcomer = new PlayerState();
+      newcomer.team = team;
+      return this.respawnManager.selectSpawnPoint(
+        new Map([...this.state.players, [sessionId, newcomer]]),
+        sessionId
+      );
     }
     const isFree = (spawn: ArenaSpawnConfig): boolean => {
       for (const player of this.state.players.values()) {
@@ -822,7 +906,7 @@ export class GameRoom extends Room {
   private updateLobbyEligibility(): void {
     if (this.matchManager.getState() === "COUNTDOWN") {
       const stillEligible =
-        this.state.players.size >= GAME_CONFIG.minPlayersToStart &&
+        this.matchManager.hasFullSides(this.state.players) &&
         this.matchManager.isEveryoneReady(this.state.players);
       if (!stillEligible) {
         this.matchManager.cancelCountdown();
@@ -832,6 +916,9 @@ export class GameRoom extends Room {
     if (this.matchManager.getState() === "WAITING") {
       if (this.matchManager.evaluateStartEligibility(this.state.players)) {
         this.matchManager.startCountdown(this.state.players);
+        if (this.matchManager.getMode() === "teams") {
+          this.placeTeams();
+        }
       }
     }
 
@@ -839,6 +926,10 @@ export class GameRoom extends Room {
   }
 
   private syncMatchSchema(): void {
+    this.state.mode = this.matchManager.getMode();
+    this.state.minPlayers = this.matchManager.getMinPlayers();
+    this.state.hostId = this.state.players.keys().next().value ?? "";
+    this.syncTeamScores();
     const matchId = this.matchManager.getMatchId();
     const matchState = this.matchManager.getState();
     const countdownEndsAtMs = this.matchManager.getCountdownEndsAtMs();

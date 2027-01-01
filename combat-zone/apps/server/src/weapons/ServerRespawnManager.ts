@@ -3,7 +3,11 @@ import {
   GAME_CONFIG,
   type ArenaSpawnConfig,
 } from "@combat-zone/game-config";
+import { areTeammates } from "@combat-zone/shared";
 import type { PlayerState } from "../rooms/schema/GameRoomState.js";
+
+/** Closer than this, metres, a corner counts as taken. */
+const OCCUPIED_DISTANCE = 3;
 
 export class ServerRespawnManager {
   private readonly pendingRespawns = new Map<string, number>();
@@ -40,43 +44,36 @@ export class ServerRespawnManager {
     return ready;
   }
 
+  /** The free corner furthest from every living enemy. */
   selectSpawnPoint(
     players: Map<string, PlayerState>,
     excludeSessionId: string
   ): ArenaSpawnConfig {
-    const livingPlayers: PlayerState[] = [];
-    for (const [sessionId, player] of players) {
-      if (sessionId !== excludeSessionId && player.isAlive) {
-        livingPlayers.push(player);
-      }
-    }
+    const self = players.get(excludeSessionId);
+    const living = [...players].flatMap(([sessionId, player]) =>
+      sessionId !== excludeSessionId && player.isAlive ? [player] : []
+    );
+    const enemies = living.filter((player) => !areTeammates(self, player));
+    const nearest = (spawn: ArenaSpawnConfig, others: PlayerState[]): number =>
+      Math.min(
+        ...others.map((player) =>
+          Math.hypot(
+            spawn.x - player.positionX,
+            spawn.y - player.positionY,
+            spawn.z - player.positionZ
+          )
+        )
+      );
 
-    if (livingPlayers.length === 0) {
-      return ARENA_SPAWN_POINTS[0];
-    }
-
-    let bestSpawn = ARENA_SPAWN_POINTS[0];
-    let bestMinDistSq = -1;
-
-    for (const spawn of ARENA_SPAWN_POINTS) {
-      let minDistSq = Number.POSITIVE_INFINITY;
-      for (const player of livingPlayers) {
-        const dx = spawn.x - player.positionX;
-        const dy = spawn.y - player.positionY;
-        const dz = spawn.z - player.positionZ;
-        const distSq = dx * dx + dy * dy + dz * dz;
-        if (distSq < minDistSq) {
-          minDistSq = distSq;
-        }
-      }
-
-      if (minDistSq > bestMinDistSq) {
-        bestMinDistSq = minDistSq;
-        bestSpawn = spawn;
-      }
-    }
-
-    return bestSpawn;
+    const free = ARENA_SPAWN_POINTS.filter(
+      (spawn) => nearest(spawn, living) > OCCUPIED_DISTANCE
+    );
+    const [first, ...rest] = free.length > 0 ? free : ARENA_SPAWN_POINTS;
+    return rest.reduce(
+      (best, spawn) =>
+        nearest(spawn, enemies) > nearest(best, enemies) ? spawn : best,
+      first
+    );
   }
 
   cancelRespawn(sessionId: string): boolean {

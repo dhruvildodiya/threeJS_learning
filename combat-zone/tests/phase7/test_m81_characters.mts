@@ -19,7 +19,7 @@ import {
   CharacterRig,
   type CharacterStance,
 } from "../../apps/client/src/players/CharacterRig.ts";
-import { OpponentGlow } from "../../apps/client/src/players/OpponentGlow.ts";
+import { CharacterGlow } from "../../apps/client/src/players/CharacterGlow.ts";
 
 Object.assign(globalThis, { self: globalThis });
 
@@ -52,8 +52,8 @@ function checkGlow(name: string, model: THREE.Object3D): void {
     return meshes;
   };
   const bodies = parts();
-  const glow = new OpponentGlow(model);
-  const outlines = parts().filter((mesh) => mesh.name === "OpponentOutline");
+  const glow = new CharacterGlow(model);
+  const outlines = parts().filter((mesh) => mesh.name === "CharacterOutline");
   assert.equal(outlines.length, bodies.length, `${name}: a part has no outline`);
   assert.ok(outlines.every(({ material }) => (material as THREE.Material).depthTest), "Walls hide the glow");
 

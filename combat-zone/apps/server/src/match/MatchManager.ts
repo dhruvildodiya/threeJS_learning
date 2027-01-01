@@ -2,6 +2,9 @@ import { GAME_CONFIG } from "@combat-zone/game-config";
 import {
   ALLOWED_MATCH_TRANSITIONS,
   PlayerReadyRequestSchema,
+  TEAMS,
+  countTeam,
+  type GameMode,
   type MatchEndReason,
   type MatchResult,
   type MatchState,
@@ -45,6 +48,63 @@ export class MatchManager {
   private matchRemainingSeconds = 0;
   private matchEndsAtMs = 0;
   private finalResult: MatchResult | null = null;
+  private mode: GameMode = "ffa";
+  private teamScores: [number, number] = [0, 0];
+
+  getMode(): GameMode {
+    return this.mode;
+  }
+
+  /** Only while nobody is playing. */
+  setMode(mode: GameMode): boolean {
+    if (this.currentState !== "WAITING" || mode === this.mode) {
+      return false;
+    }
+    this.mode = mode;
+    this.teamScores = [0, 0];
+    return true;
+  }
+
+  getTeamScores(): readonly [number, number] {
+    return this.teamScores;
+  }
+
+  recordTeamKill(team: number): void {
+    if (this.mode === "teams" && (team === 1 || team === 2)) {
+      this.teamScores[team - 1] += 1;
+    }
+  }
+
+  getMinPlayers(): number {
+    return this.mode === "teams"
+      ? GAME_CONFIG.teamSize * TEAMS.length
+      : GAME_CONFIG.minPlayersToStart;
+  }
+
+  /** Enough to start: in a team match both teams have to be complete. */
+  hasFullSides(players: Map<string, PlayerState>): boolean {
+    return this.mode === "teams"
+      ? TEAMS.every(
+          (team) => countTeam(players.values(), team) === GAME_CONFIG.teamSize
+        )
+      : players.size >= GAME_CONFIG.minPlayersToStart;
+  }
+
+  /** Whether anyone is left to play against. */
+  hasOpponents(players: Map<string, PlayerState>): boolean {
+    return this.mode === "teams"
+      ? TEAMS.every((team) => countTeam(players.values(), team) > 0)
+      : players.size >= GAME_CONFIG.minPlayersToStart;
+  }
+
+  private isLimitReached(
+    players: Map<string, PlayerState>,
+    scoreLimit: number
+  ): boolean {
+    return this.mode === "teams"
+      ? Math.max(...this.teamScores) >= GAME_CONFIG.teamScoreLimit
+      : hasReachedScoreLimit(players, scoreLimit);
+  }
 
   getState(): MatchState {
     return this.currentState;
@@ -106,6 +166,7 @@ export class MatchManager {
     this.currentState = nextState;
     if (previousState === "COUNTDOWN" && nextState === "IN_PROGRESS") {
       this.matchId += 1;
+      this.teamScores = [0, 0];
     }
     if (nextState !== "COUNTDOWN") {
       this.countdownRemainingSeconds = 0;
@@ -151,7 +212,7 @@ export class MatchManager {
     if (this.currentState !== "WAITING") {
       return false;
     }
-    if (players.size < GAME_CONFIG.minPlayersToStart) {
+    if (!this.hasFullSides(players)) {
       return false;
     }
     return this.isEveryoneReady(players);
@@ -242,7 +303,11 @@ export class MatchManager {
       return null;
     }
 
-    const result = evaluateMatchResult(players, endReason);
+    const result = evaluateMatchResult(
+      players,
+      endReason,
+      this.mode === "teams" ? this.teamScores : null
+    );
     const transitioned = this.transitionTo("FINISHED");
     if (!transitioned.ok) {
       return null;
@@ -259,7 +324,7 @@ export class MatchManager {
     if (this.currentState !== "IN_PROGRESS") {
       return null;
     }
-    if (!hasReachedScoreLimit(players, scoreLimit)) {
+    if (!this.isLimitReached(players, scoreLimit)) {
       return null;
     }
     return this.completeMatch("SCORE_LIMIT", players);
@@ -280,7 +345,7 @@ export class MatchManager {
       return false;
     }
 
-    if (players && hasReachedScoreLimit(players, scoreLimit)) {
+    if (players && this.isLimitReached(players, scoreLimit)) {
       return this.completeMatch("SCORE_LIMIT", players) !== null;
     }
 

@@ -33,6 +33,7 @@ export class PlayerState extends Schema {
   @type("boolean") isReady: boolean = false;
   @type("boolean") rematchVote: boolean = false;
   @type("boolean") isConnected: boolean = true;
+  @type("number") team: number = 0;
 }
 
 export class GameRoomState extends Schema {
@@ -54,4 +55,9 @@ export class GameRoomState extends Schema {
   @type("number") rematchVoteCount: number = 0;
   @type("number") rematchRequiredVotes: number = 0;
   @type("boolean") canRematch: boolean = false;
+  @type("string") mode: string = "ffa";
+  @type("boolean") isPrivate: boolean = false;
+  @type("string") hostId: string = "";
+  @type("number") teamOneScore: number = 0;
+  @type("number") teamTwoScore: number = 0;
 }

@@ -59,6 +59,8 @@ export const MatchResultPlayerStatSchema = z
     kills: z.number().int().min(0),
     deaths: z.number().int().min(0),
     score: z.number().int().min(0),
+    /** Only in team matches. */
+    team: z.number().int().optional(),
   })
   .strict()
   .readonly();
@@ -71,6 +73,8 @@ export const MatchResultSchema = z
     outcome: MatchOutcomeSchema,
     winnerIds: z.array(z.string()).readonly(),
     players: z.array(MatchResultPlayerStatSchema).readonly(),
+    /** Only in team matches: kills of team 1 and team 2. */
+    teamScores: z.tuple([z.number(), z.number()]).readonly().optional(),
   })
   .strict()
   .readonly();

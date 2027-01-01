@@ -1,7 +1,9 @@
 import { Client, CloseCode, type Room } from "@colyseus/sdk";
 import { GAME_CONFIG } from "@combat-zone/game-config";
 import {
+  GAME_MODE_MESSAGE,
   GAME_ROOM_NAME,
+  GameModeSchema,
   MOVEMENT_INPUT_MESSAGE,
   MatchResultSchema,
   MatchStateSchema,
@@ -13,6 +15,7 @@ import {
   REMATCH_VOTE_MESSAGE,
   SERVER_ID_PATH,
   SHOT_HIT_CONFIRMED_MESSAGE,
+  TEAM_MESSAGE,
   WEAPON_FIRE_MESSAGE,
   WEAPON_RELOAD_MESSAGE,
   WEAPON_SHOT_EVENT_MESSAGE,
@@ -20,6 +23,7 @@ import {
   WEAPON_SWITCH_MESSAGE,
   parseRoomCode,
   type ConnectionStatus,
+  type GameMode,
   type MovementInput,
   type OwnerWeaponStateSnapshot,
   type PlayerDamagedEvent,
@@ -28,6 +32,7 @@ import {
   type PlayerStateSnapshot,
   type RoomSummary,
   type ShotHitConfirmedEvent,
+  type Team,
   type WeaponFireRequest,
   type WeaponIdContract,
   type WeaponShotEvent,
@@ -65,6 +70,7 @@ interface SyncedPlayerState {
   isReady: boolean;
   rematchVote: boolean;
   isConnected: boolean;
+  team: number;
 }
 
 interface SyncedRoomState {
@@ -89,6 +95,11 @@ interface SyncedRoomState {
   rematchVoteCount: number;
   rematchRequiredVotes: number;
   canRematch: boolean;
+  mode: string;
+  isPrivate: boolean;
+  hostId: string;
+  teamOneScore: number;
+  teamTwoScore: number;
 }
 
 export interface GameClientSnapshot {
@@ -237,9 +248,12 @@ export class GameClient {
     return this.snapshot;
   }
 
-  async joinOrCreate(player: PlayerProfile): Promise<void> {
+  async joinOrCreate(
+    player: PlayerProfile,
+    mode: GameMode = "ffa"
+  ): Promise<void> {
     await this.connectWith(() =>
-      this.client.joinOrCreate<SyncedRoomState>(GAME_ROOM_NAME, player)
+      this.client.joinOrCreate<SyncedRoomState>(GAME_ROOM_NAME, { ...player, mode })
     );
   }
 
@@ -377,6 +391,19 @@ export class GameClient {
     }
     this.room.send(PLAYER_READY_MESSAGE, { isReady });
     return true;
+  }
+
+  /** Only the host of a friends' room is listened to. */
+  sendGameMode(mode: GameMode): void {
+    if (this.snapshot.room?.matchState === "WAITING") {
+      this.room?.send(GAME_MODE_MESSAGE, { mode });
+    }
+  }
+
+  sendTeam(team: Team): void {
+    if (this.snapshot.room?.matchState === "WAITING") {
+      this.room?.send(TEAM_MESSAGE, { team });
+    }
   }
 
   sendRematchVote(vote: boolean): boolean {
@@ -606,6 +633,7 @@ export class GameClient {
           isReady: player.isReady ?? false,
           rematchVote: player.rematchVote ?? false,
           isConnected: player.isConnected ?? true,
+          team: player.team ?? 0,
         };
         players.push(snapshot);
         currentIds.add(player.sessionId);
@@ -671,6 +699,10 @@ export class GameClient {
           rematchVoteCount: state.rematchVoteCount ?? 0,
           rematchRequiredVotes: state.rematchRequiredVotes ?? players.length,
           canRematch: Boolean(state.canRematch),
+          mode: GameModeSchema.catch("ffa").parse(state.mode),
+          isPrivate: Boolean(state.isPrivate),
+          hostId: state.hostId ?? "",
+          teamScores: [state.teamOneScore ?? 0, state.teamTwoScore ?? 0],
           localPlayer,
           remotePlayers,
           players,
@@ -700,6 +732,10 @@ export class GameClient {
         rematchVoteCount: 0,
         rematchRequiredVotes: 0,
         canRematch: false,
+        mode: "ffa",
+        isPrivate: false,
+        hostId: "",
+        teamScores: [0, 0],
         localPlayer: null,
         remotePlayers: [],
         players: [],
