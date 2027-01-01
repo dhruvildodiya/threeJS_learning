@@ -212,7 +212,8 @@ export class FirstPersonCamera {
     outRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).normalize();
   }
 
-  private applyRotation(): void {
+  /** Also takes the view back after something else moved the camera. */
+  applyRotation(): void {
     const totalPitch = Math.max(
       MIN_PITCH,
       Math.min(MAX_PITCH, this.pitch + this.recoilPitchOffset)

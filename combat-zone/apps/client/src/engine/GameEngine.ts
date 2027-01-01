@@ -5,6 +5,9 @@ import {
   ShotAccuracy,
   type WeaponDefinition,
   type WeaponId,
+  ARENAS,
+  DEFAULT_ARENA_ID,
+  type ArenaId,
 } from "@combat-zone/game-config";
 import type {
   MatchState,
@@ -64,6 +67,7 @@ import {
 import type { BotLevel } from "../practice/botSkill";
 import { TargetEffectsManager } from "../targets/TargetEffectsManager";
 import {
+  ARENA_TARGETS,
   TrainingTargetManager,
   type TargetAimInfo,
 } from "../targets/TrainingTargetManager";
@@ -82,17 +86,17 @@ import { WEAPON_CASINGS } from "../weapons/weaponAppearance";
 import { WeaponSoundCues } from "../weapons/weaponSoundCues";
 import { createCamera } from "./createCamera";
 import { createRenderer } from "./createRenderer";
-import { SCENE_BACKGROUND_HEX, createScene } from "./createScene";
+import { ARENA_THEMES } from "./arenaThemes";
+import { createScene } from "./createScene";
 import { FrameRenderer } from "./FrameRenderer";
 import { MenuStage, type StageLabel, type StageView } from "./MenuStage";
 import { NightSky } from "./NightSky";
 import type { MenuSound } from "../audio/menuSounds";
 import type { GameSettings, GyroSettings } from "../settings";
 import {
-  DEFAULT_ARENA_MODEL_URL,
+  arenaModelUrl,
   EnvironmentManager,
   type EnvironmentStatus,
-  type SpawnPoint,
 } from "./EnvironmentManager";
 import { setupLighting } from "./setupLighting";
 
@@ -121,8 +125,25 @@ const STANDING_STILL: MovementInputState = {
   peek: 0,
 };
 
+interface SpawnPoint {
+  readonly name: string;
+  readonly position: THREE.Vector3;
+  readonly quaternion: THREE.Quaternion;
+}
+
+function spawnPointsOf(arena: ArenaId): SpawnPoint[] {
+  return ARENAS[arena].spawns.map(({ id, x, y, z, yaw }) => ({
+    name: id,
+    position: new THREE.Vector3(x, y, z),
+    quaternion: new THREE.Quaternion().setFromAxisAngle(
+      new THREE.Vector3(0, 1, 0),
+      yaw
+    ),
+  }));
+}
+
 export interface GameEngineOptions {
-  modelUrl?: string;
+  arena?: ArenaId;
   onEnvironmentStatus?: (status: EnvironmentStatus) => void;
   onPointerLockChange?: (locked: boolean) => void;
   onSpawnPointsLoaded?: (spawns: readonly string[]) => void;
@@ -231,7 +252,8 @@ export class GameEngine {
     this.canvas = canvas;
     this.options = options;
 
-    this.scene = createScene();
+    const theme = ARENA_THEMES[options.arena ?? DEFAULT_ARENA_ID];
+    this.scene = createScene(theme);
     const initialWidth = canvas.clientWidth || window.innerWidth;
     const initialHeight = canvas.clientHeight || window.innerHeight;
     this.camera = createCamera(initialWidth / Math.max(initialHeight, 1));
@@ -288,8 +310,8 @@ export class GameEngine {
     roomEnvironment.dispose();
     pmremGenerator.dispose();
 
-    setupLighting(this.scene);
-    this.nightSky = new NightSky(this.scene, SCENE_BACKGROUND_HEX);
+    setupLighting(this.scene, theme);
+    this.nightSky = new NightSky(this.scene, theme);
     this.frameRenderer = new FrameRenderer(
       this.renderer,
       this.scene,
@@ -306,7 +328,7 @@ export class GameEngine {
     this.controls.enabled = false;
     this.controls.update();
 
-    this.environmentManager = new EnvironmentManager(this.scene);
+    this.environmentManager = new EnvironmentManager(this.scene, theme);
 
     this.resizeObserver = new ResizeObserver(() => {
       this.handleResize();
@@ -323,7 +345,8 @@ export class GameEngine {
     this.startLoop();
     this.weaponAudio.preload();
 
-    const modelUrl = this.options.modelUrl ?? DEFAULT_ARENA_MODEL_URL;
+    const arena = this.options.arena ?? DEFAULT_ARENA_ID;
+    const modelUrl = arenaModelUrl(arena);
     this.options.onEnvironmentStatus?.({
       source: "loading",
       modelUrl,
@@ -352,9 +375,16 @@ export class GameEngine {
     const colliderMeshes = this.environmentManager.getColliderMeshes();
     this.arenaColliders = new ArenaColliders(physicsWorld);
     this.arenaColliders.buildFromMeshes(colliderMeshes);
-    this.arenaMap = drawArenaMap(colliderMeshes);
+    this.arenaMap = drawArenaMap(
+      colliderMeshes,
+      ARENA_THEMES[arena].zones
+    );
 
-    this.targetManager = new TrainingTargetManager(this.scene, physicsWorld);
+    this.targetManager = new TrainingTargetManager(
+      this.scene,
+      physicsWorld,
+      ARENA_TARGETS[arena]
+    );
     this.targetEffects = new TargetEffectsManager(this.scene);
 
     this.fpsCamera = new FirstPersonCamera(this.camera);
@@ -362,7 +392,7 @@ export class GameEngine {
       this.options.onPointerLockChange?.(locked);
     });
     this.playerController = new PlayerController(physicsWorld, this.fpsCamera);
-    this.spawnPoints = this.environmentManager.getSpawnPoints();
+    this.spawnPoints = spawnPointsOf(arena);
     this.refreshTargets();
     this.options.onSpawnPointsLoaded?.(this.spawnPoints.map((s) => s.name));
 
@@ -403,6 +433,7 @@ export class GameEngine {
     this.weaponViewModels.setVisible(!view && this.cameraMode === "fps");
     if (!view) {
       this.fpsCamera?.resetZoom();
+      this.fpsCamera?.applyRotation();
       this.playerController?.syncCamera();
     }
   }

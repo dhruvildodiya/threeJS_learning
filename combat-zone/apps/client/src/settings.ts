@@ -1,4 +1,9 @@
-import { CHARACTER_COUNT, sanitizePlayerName } from "@combat-zone/shared";
+import { DEFAULT_ARENA_ID, type ArenaId } from "@combat-zone/game-config";
+import {
+  ArenaIdSchema,
+  CHARACTER_COUNT,
+  sanitizePlayerName,
+} from "@combat-zone/shared";
 import { parseBindings, type KeyBindings } from "./player/keyBindings";
 import { isTouchDevice } from "./touch";
 import { BOT_LEVELS, type BotLevel } from "./practice/botSkill";
@@ -33,8 +38,9 @@ export interface GyroSettings {
   readonly isInverted: boolean;
 }
 
-/** What stands on the practice range. */
+/** Where to practise, and what stands there. */
 export interface PracticeSettings {
+  readonly arena: ArenaId;
   readonly hasBots: boolean;
   readonly level: BotLevel;
 }
@@ -122,6 +128,7 @@ export function parseSettings(raw: Record<string, unknown>): GameSettings {
       isInverted: gyro.isInverted === true,
     },
     practice: {
+      arena: ArenaIdSchema.catch(DEFAULT_ARENA_ID).parse(practice.arena),
       hasBots: practice.hasBots === true,
       level: BOT_LEVELS.find((level) => level === practice.level) ?? "easy",
     },

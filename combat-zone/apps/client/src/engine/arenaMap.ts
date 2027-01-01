@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { ZONE_COLORS } from "./arenaZones";
+import type { ZoneColors } from "./arenaThemes";
 
 export const MAP_PIXELS_PER_METRE = 8;
 /** Metres from the arena's centre to the edge of the drawing. */
@@ -15,7 +15,10 @@ const WALLS = /^COL_(outerwall|lab|gate|door|entry)(_|\d|$)/;
 const FLOORS = /^COL_(floor|spawn|labmass|landing|hubroof|ramp)(_|\d|$)/;
 
 /** Draws the arena from above, north up, out of the shapes players bump into. */
-export function drawArenaMap(meshes: readonly THREE.Mesh[]): HTMLCanvasElement {
+export function drawArenaMap(
+  meshes: readonly THREE.Mesh[],
+  zoneColors: ZoneColors
+): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = MAP_HALF_SIZE * 2 * MAP_PIXELS_PER_METRE;
   const context = canvas.getContext("2d");
@@ -72,10 +75,10 @@ export function drawArenaMap(meshes: readonly THREE.Mesh[]): HTMLCanvasElement {
   // Each corner wears its colour from the arena, so players can tell them apart.
   context.globalCompositeOperation = "source-atop";
   const zones = [
-    [1, -1, ZONE_COLORS.northEast],
-    [-1, -1, ZONE_COLORS.northWest],
-    [-1, 1, ZONE_COLORS.southWest],
-    [1, 1, ZONE_COLORS.southEast],
+    [1, -1, zoneColors.northEast],
+    [-1, -1, zoneColors.northWest],
+    [-1, 1, zoneColors.southWest],
+    [1, 1, zoneColors.southEast],
   ] as const;
   for (const [x, z, color] of zones) {
     const rgb = `${(color >> 16) & 255}, ${(color >> 8) & 255}, ${color & 255}`;

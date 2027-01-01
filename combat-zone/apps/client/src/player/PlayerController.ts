@@ -1,6 +1,7 @@
 import {
   CROUCH_EYE_HEIGHT,
   getPeekAxis,
+  GROUND_PROBE,
   leanCapsule,
   limitPeek,
   MOVEMENT_CONFIG,
@@ -547,7 +548,26 @@ export class PlayerController {
       this.rigidBody.setNextKinematicTranslation(nextPos);
     }
 
-    this.isGrounded = this.characterController.computedGrounded();
+    this.isGrounded =
+      this.characterController.computedGrounded() && this.hasGroundBelow(nextPos);
+  }
+
+  /** The same rule as the server's isOnGround: a wall does not count. */
+  private hasGroundBelow({ x, y, z }: Vector): boolean {
+    const { rapier, world } = this.physicsWorld;
+    const hit = world.castShape(
+      { x, y: y - this.currentHalfHeight, z },
+      { x: 0, y: 0, z: 0, w: 1 },
+      { x: 0, y: -1, z: 0 },
+      new rapier.Ball(GROUND_PROBE.radius),
+      0,
+      GROUND_PROBE.reach,
+      true,
+      undefined,
+      undefined,
+      this.collider
+    );
+    return hit !== null;
   }
 
   private updateCrouchState(wantsCrouch: boolean): void {

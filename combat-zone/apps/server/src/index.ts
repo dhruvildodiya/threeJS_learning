@@ -17,7 +17,7 @@ const gameServer = new Server({
   },
 });
 
-// Quick play only joins rooms with the mode the player asked for.
+// Quick play takes any arena: they take turns anyway, and everyone shares one queue.
 gameServer.define(GAME_ROOM_NAME, GameRoom).filterBy(["mode"]);
 
 void gameServer.listen(port).then(() => {

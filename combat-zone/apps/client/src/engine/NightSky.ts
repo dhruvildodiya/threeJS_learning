@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { ArenaTheme } from "./arenaThemes";
 import { ZONE_GLSL, createZoneUniforms } from "./arenaZones";
 
 const MOTE_COUNT = 260;
@@ -88,7 +89,7 @@ export class NightSky {
   >;
   private time = 0;
 
-  constructor(scene: THREE.Scene, hazeColor: number) {
+  constructor(scene: THREE.Scene, theme: ArenaTheme) {
     this.scene = scene;
     this.sky = new THREE.Mesh(
       new THREE.SphereGeometry(1, 24, 16),
@@ -96,9 +97,9 @@ export class NightSky {
         vertexShader: SKY_VERTEX,
         fragmentShader: SKY_FRAGMENT,
         uniforms: {
-          ...createZoneUniforms(),
+          ...createZoneUniforms(theme.zones),
           uTime: { value: 0 },
-          uHaze: { value: new THREE.Color(hazeColor) },
+          uHaze: { value: new THREE.Color(theme.haze) },
         },
         side: THREE.BackSide,
         depthWrite: false,

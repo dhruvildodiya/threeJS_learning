@@ -1,3 +1,4 @@
+import { ARENAS, type ArenaId } from "@combat-zone/game-config";
 import {
   areTeammates,
   countTeam,
@@ -9,6 +10,7 @@ import {
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { EngineApi } from "../ArenaViewport";
 import { describeGoal, lineUp, MODE_NAMES } from "../../players/teams";
+import { ArenaChoice } from "./ArenaChoice";
 import { Choice } from "./Choice";
 import { inviteLinkFor } from "./inviteLink";
 import { StagePlates } from "./StagePlates";
@@ -18,6 +20,7 @@ export interface LobbyProps {
   readonly engineApiRef: RefObject<EngineApi | null>;
   readonly onReady: (isReady: boolean) => void;
   readonly onModeChange: (mode: GameMode) => void;
+  readonly onArenaChange: (arena: ArenaId) => void;
   readonly onTeamChange: (team: Team) => void;
   readonly onWarmUp: () => void;
   readonly onLeave: () => void;
@@ -52,6 +55,7 @@ export function Lobby({
   engineApiRef,
   onReady,
   onModeChange,
+  onArenaChange,
   onTeamChange,
   onWarmUp,
   onLeave,
@@ -101,6 +105,7 @@ export function Lobby({
                 </button>
               ))}
             </Choice>
+            <ArenaChoice arena={room.arena} onChange={onArenaChange} />
           </div>
         )}
         <button
@@ -116,7 +121,9 @@ export function Lobby({
           {isReady ? "Back to warm-up" : "Ready up"}
         </button>
         <p className="menu-hint">
-          {isHost ? "" : `${MODE_NAMES[room.mode]}. `}
+          {isHost || !room.arena
+            ? ""
+            : `${MODE_NAMES[room.mode]} on ${ARENAS[room.arena].name}. `}
           {describeGoal(room.mode)}. Warm up in the arena until everyone is
           ready.
         </p>

@@ -1,3 +1,4 @@
+import type { ArenaId } from "@combat-zone/game-config";
 import * as THREE from "three";
 import type { PhysicsWorld } from "../physics/PhysicsWorld";
 import type { PelletShotResult } from "../weapons/WeaponShooter";
@@ -56,6 +57,44 @@ export const DEFAULT_NEON_OUTPOST_TARGETS: readonly TrainingTargetConfig[] = [
     respawnDelaySeconds: 4,
   },
 ] as const;
+
+const DEPOT_TARGETS: readonly TrainingTargetConfig[] = [
+  {
+    id: "target_hall_north",
+    label: "Dummy Alpha",
+    position: [0, 0.12, -8],
+  },
+  {
+    id: "target_hall_south",
+    label: "Dummy Bravo",
+    position: [0, 0.12, 8],
+    rotationY: Math.PI,
+  },
+  {
+    id: "target_long_lane",
+    label: "Dummy Charlie",
+    position: [14, 0.12, 9],
+    rotationY: Math.PI,
+  },
+  {
+    id: "target_yard",
+    label: "Dummy Delta",
+    position: [-14, 0.12, -8],
+  },
+  {
+    id: "target_deck",
+    label: "Dummy Echo",
+    position: [-18.5, 1.62, 0],
+    rotationY: Math.PI / 2,
+  },
+];
+
+export const ARENA_TARGETS: Readonly<
+  Record<ArenaId, readonly TrainingTargetConfig[]>
+> = {
+  neon_outpost: DEFAULT_NEON_OUTPOST_TARGETS,
+  freight_depot: DEPOT_TARGETS,
+};
 
 export class TrainingTargetManager {
   private readonly scene: THREE.Scene;

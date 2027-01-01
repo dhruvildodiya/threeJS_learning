@@ -1,19 +1,14 @@
 import * as THREE from "three";
+import type { ZoneColors } from "./arenaThemes";
 
-/** Corner colours, matching the spawn names in the arena model. */
-export const ZONE_COLORS = {
-  northEast: 0x18d4ff,
-  northWest: 0x5480ff,
-  southWest: 0xff6a1f,
-  southEast: 0xffe3b8,
-} as const;
-
-export function createZoneUniforms(): Record<string, THREE.IUniform> {
+export function createZoneUniforms(
+  zones: ZoneColors
+): Record<string, THREE.IUniform> {
   return {
-    uZoneNE: { value: new THREE.Color(ZONE_COLORS.northEast) },
-    uZoneNW: { value: new THREE.Color(ZONE_COLORS.northWest) },
-    uZoneSW: { value: new THREE.Color(ZONE_COLORS.southWest) },
-    uZoneSE: { value: new THREE.Color(ZONE_COLORS.southEast) },
+    uZoneNE: { value: new THREE.Color(zones.northEast) },
+    uZoneNW: { value: new THREE.Color(zones.northWest) },
+    uZoneSW: { value: new THREE.Color(zones.southWest) },
+    uZoneSE: { value: new THREE.Color(zones.southEast) },
   };
 }
 

@@ -1,6 +1,11 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { MOVEMENT_CONFIG } from "@combat-zone/game-config";
-import { loadCollisionGeometryFromGlb } from "./GlbCollisionLoader.js";
+import {
+  ARENAS,
+  DEFAULT_ARENA_ID,
+  MOVEMENT_CONFIG,
+  type ArenaId,
+} from "@combat-zone/game-config";
+import { loadCollisionGeometryFromGlb, resolveArenaGlbPath } from "./GlbCollisionLoader.js";
 
 export const SERVER_FIXED_TIMESTEP = 1 / 60;
 export const SERVER_GRAVITY_Y = MOVEMENT_CONFIG.gravityY;
@@ -14,12 +19,12 @@ export async function ensureServerRapierInitialized(): Promise<typeof RAPIER> {
   return rapierInitPromise;
 }
 
-let arenaSnapshot: Promise<Uint8Array> | null = null;
+const arenaSnapshots = new Map<ArenaId, Promise<Uint8Array>>();
 
-async function buildArenaSnapshot(): Promise<Uint8Array> {
+async function buildArenaSnapshot(arenaId: ArenaId): Promise<Uint8Array> {
   const [arena, { vertices, indices }] = await Promise.all([
     ServerPhysicsWorld.create(),
-    loadCollisionGeometryFromGlb(),
+    loadCollisionGeometryFromGlb(resolveArenaGlbPath(ARENAS[arenaId].modelFile)),
   ]);
   arena.setArenaTrimesh(vertices, indices);
   // Ray and shape casts only find colliders that a step has seen.
@@ -54,11 +59,17 @@ export class ServerPhysicsWorld {
    * Node optimise Rapier's solver, which briefly takes over 200 MB of memory, so
    * the arena is built once and every room gets a copy.
    */
-  static async createArena(): Promise<ServerPhysicsWorld> {
-    arenaSnapshot ??= buildArenaSnapshot().catch((error: unknown) => {
-      arenaSnapshot = null;
-      throw error;
-    });
+  static async createArena(
+    arenaId: ArenaId = DEFAULT_ARENA_ID
+  ): Promise<ServerPhysicsWorld> {
+    let arenaSnapshot = arenaSnapshots.get(arenaId);
+    if (!arenaSnapshot) {
+      arenaSnapshot = buildArenaSnapshot(arenaId).catch((error: unknown) => {
+        arenaSnapshots.delete(arenaId);
+        throw error;
+      });
+      arenaSnapshots.set(arenaId, arenaSnapshot);
+    }
     const [rapier, snapshot] = await Promise.all([
       ensureServerRapierInitialized(),
       arenaSnapshot,

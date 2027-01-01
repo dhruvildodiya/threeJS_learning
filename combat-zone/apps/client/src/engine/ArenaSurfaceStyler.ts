@@ -1,8 +1,30 @@
 import * as THREE from "three";
+import type { ArenaTheme } from "./arenaThemes";
 import { ZONE_GLSL, createZoneUniforms } from "./arenaZones";
 import { bakeContactShadows } from "./contactShadows";
 
-type SurfaceKind = "wall" | "floor" | "prop" | "trim" | "neon";
+type SurfaceKind =
+  | "wall"
+  | "floor"
+  | "prop"
+  | "trim"
+  | "neon"
+  | "paint"
+  | "mark"
+  | "roof"
+  | "lamp";
+
+/** The depot model names the surface it wants. */
+const DEPOT_SURFACES: Readonly<Record<string, SurfaceKind>> = {
+  FD_Floor: "floor",
+  FD_Wall: "wall",
+  FD_Paint: "paint",
+  FD_Metal: "prop",
+  FD_Solid: "prop",
+  FD_Mark: "mark",
+  FD_Roof: "roof",
+  FD_Lamp: "lamp",
+};
 
 /** The model's own metals are near-black; these keep players readable. */
 const SURFACE_COLORS: Readonly<Record<string, number>> = {
@@ -38,6 +60,22 @@ const FRAGMENT_HEADER = /* glsl */ `
     return (1.0 - smoothstep(width, width + w * 1.5, d)) *
       (1.0 - smoothstep(0.12, 0.45, w));
   }
+  #ifdef ARENA_INDOORS
+    // Warm pools under the rows of lamps; spacing as in build_freight_depot.py.
+    float lampPool(vec3 p, vec3 n) {
+      vec2 toLamp = vec2(mod(p.z, 8.0) - 4.0, mod(p.x, 10.5) - 5.25);
+      float pool = exp(-dot(toLamp * vec2(0.24, 0.34), toLamp * vec2(0.24, 0.34)));
+      float below = smoothstep(5.5, 4.4, p.y);
+      return pool * below * (0.45 + 0.55 * max(n.y, 0.0));
+    }
+  #endif
+  // Steepness of the folds in a container's side, -1 to 1.
+  float ribSlope(float s) {
+    float p = fract(s);
+    float fold = smoothstep(0.1, 0.16, p) - smoothstep(0.28, 0.34, p) -
+      smoothstep(0.6, 0.66, p) + smoothstep(0.78, 0.84, p);
+    return fold * (1.0 - smoothstep(0.1, 0.4, fwidth(s)));
+  }
 `;
 
 const FRAGMENT_COLOR = /* glsl */ `
@@ -46,11 +84,21 @@ const FRAGMENT_COLOR = /* glsl */ `
   vec2 surfaceUv = facesUp
     ? vArenaPos.xz
     : vec2(abs(arenaN.x) > abs(arenaN.z) ? vArenaPos.z : vArenaPos.x, vArenaPos.y);
-  float zoneAmount = smoothstep(7.0, 20.0, length(vArenaPos.xz));
+  #ifdef ARENA_INDOORS
+    float zoneAmount = 0.5 * smoothstep(5.0, 24.0, abs(vArenaPos.z));
+  #else
+    float zoneAmount = smoothstep(7.0, 20.0, length(vArenaPos.xz));
+  #endif
   vec3 zone = zoneColor(vArenaPos.xz);
   float grime = valueNoise(surfaceUv * 0.55) * 0.6 + valueNoise(surfaceUv * 2.7) * 0.4;
 
-  #ifdef ARENA_NEON
+  #ifdef ARENA_LAMP
+    vec3 lampColor = diffuseColor.rgb;
+    diffuseColor.rgb = vec3(0.01);
+  #elif defined(ARENA_MARK)
+    // Worn through in places.
+    diffuseColor.rgb *= 0.7 + 0.4 * grime;
+  #elif defined(ARENA_NEON)
     diffuseColor.rgb = vec3(0.02);
   #elif defined(ARENA_TRIM)
     diffuseColor.rgb = mix(diffuseColor.rgb, zone * 0.8, zoneAmount);
@@ -62,10 +110,19 @@ const FRAGMENT_COLOR = /* glsl */ `
 
   #if defined(ARENA_WALL) || defined(ARENA_FLOOR)
     #ifdef ARENA_FLOOR
-      vec2 panel = surfaceUv / 2.0;
+      #ifdef ARENA_INDOORS
+        vec2 panel = surfaceUv / 4.0;
+      #else
+        vec2 panel = surfaceUv / 2.0;
+      #endif
     #else
-      vec2 panel = facesUp ? surfaceUv / 2.0 : surfaceUv / vec2(3.0, 1.5);
-      if (!facesUp) panel.x += 0.5 * mod(floor(panel.y), 2.0);
+      #ifdef ARENA_INDOORS
+        // Tall sheets side by side, not courses of blocks.
+        vec2 panel = facesUp ? surfaceUv / 2.0 : surfaceUv / vec2(2.0, 3.28);
+      #else
+        vec2 panel = facesUp ? surfaceUv / 2.0 : surfaceUv / vec2(3.0, 1.5);
+        if (!facesUp) panel.x += 0.5 * mod(floor(panel.y), 2.0);
+      #endif
     #endif
     diffuseColor.rgb *= 0.88 + 0.24 * hash21(floor(panel) + 7.0);
     float gap = max(seam(panel.x, 0.006), seam(panel.y, 0.008));
@@ -75,7 +132,15 @@ const FRAGMENT_COLOR = /* glsl */ `
     diffuseColor.rgb *= 1.0 - 0.62 * gap;
   #endif
 
-  #ifndef ARENA_FLOOR
+  #ifdef ARENA_PAINT
+    if (!facesUp) {
+      float inFold = fract(surfaceUv.x / 0.3);
+      float sunk = smoothstep(0.16, 0.28, inFold) * (1.0 - smoothstep(0.66, 0.78, inFold));
+      diffuseColor.rgb *= 1.0 - 0.18 * sunk * (1.0 - smoothstep(0.1, 0.4, fwidth(surfaceUv.x / 0.3)));
+    }
+  #endif
+
+  #if !defined(ARENA_FLOOR) && !defined(ARENA_MARK) && !defined(ARENA_ROOF) && !defined(ARENA_LAMP)
     if (!facesUp) {
       // Streaks running down, and dirt collecting at the foot.
       float streak = valueNoise(vec2(surfaceUv.x * 5.0, surfaceUv.y * 0.35));
@@ -100,8 +165,29 @@ const FRAGMENT_ROUGHNESS = /* glsl */ `
   #endif
 `;
 
+const FRAGMENT_NORMAL = /* glsl */ `
+  #ifdef ARENA_PAINT
+    if (!facesUp) {
+      vec3 across = abs(arenaN.x) > abs(arenaN.z) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+      float slope = ribSlope(surfaceUv.x / 0.3) * 0.75;
+      normal = normalize(normal + mat3(viewMatrix) * across * slope);
+    }
+  #endif
+`;
+
 const FRAGMENT_EMISSIVE = /* glsl */ `
-  #ifdef ARENA_NEON
+  #ifdef ARENA_LAMP
+    totalEmissiveRadiance = lampColor * 2.4;
+  #elif defined(ARENA_INDOORS)
+    #ifdef ARENA_MARK
+      // Bright paint must not glow like a light.
+      const float POOL = 0.5;
+    #else
+      const float POOL = 1.7;
+    #endif
+    totalEmissiveRadiance += diffuseColor.rgb *
+      (vec3(1.0, 0.78, 0.5) * lampPool(vArenaPos, arenaN) * POOL + zone * zoneAmount * 0.12);
+  #elif defined(ARENA_NEON)
     // Neon takes its corner's colour; the centre stays the model's own.
     vec3 tube = mix(normalize(emissive + 0.02) * 1.1, zone, zoneAmount);
     float brightness = dot(tube, vec3(0.2126, 0.7152, 0.0722));
@@ -119,6 +205,10 @@ const FRAGMENT_EMISSIVE = /* glsl */ `
 `;
 
 function surfaceKind(meshName: string, materialName: string): SurfaceKind {
+  const depotSurface = DEPOT_SURFACES[materialName];
+  if (depotSurface) {
+    return depotSurface;
+  }
   if (materialName.startsWith("NO_Neon")) {
     return "neon";
   }
@@ -163,11 +253,17 @@ export function markWideNeon(geometry: THREE.BufferGeometry): THREE.BufferGeomet
 
 /** Paints the untextured arena in the shader: it has no UVs to texture. */
 export class ArenaSurfaceStyler {
-  private readonly uniforms: Record<string, THREE.IUniform> = {
-    ...createZoneUniforms(),
-    uContact: { value: null },
-  };
+  private readonly uniforms: Record<string, THREE.IUniform>;
+  private readonly isIndoors: boolean;
   private readonly styled = new Map<string, THREE.Material>();
+
+  constructor({ zones, isIndoors }: ArenaTheme) {
+    this.isIndoors = isIndoors;
+    this.uniforms = {
+      ...createZoneUniforms(zones),
+      uContact: { value: null },
+    };
+  }
 
   /** Returns the material to use; props and walls need different versions. */
   style(material: THREE.Material, meshName: string): THREE.Material {
@@ -189,7 +285,15 @@ export class ArenaSurfaceStyler {
       result.metalness = 0.18;
       result.roughness = 0.66;
     }
-    const define = `#define ARENA_${kind.toUpperCase()}\n`;
+    if (kind === "mark") {
+      // Paint lies on its surface without flickering.
+      result.polygonOffset = true;
+      result.polygonOffsetFactor = -2;
+      result.polygonOffsetUnits = -2;
+    }
+    const define =
+      `#define ARENA_${kind.toUpperCase()}\n` +
+      (this.isIndoors ? "#define ARENA_INDOORS\n" : "");
     result.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.uniforms);
       shader.vertexShader = define + shader.vertexShader
@@ -216,11 +320,15 @@ export class ArenaSurfaceStyler {
             `#include <roughnessmap_fragment>\n${FRAGMENT_ROUGHNESS}`
           )
           .replace(
+            "#include <normal_fragment_maps>",
+            `#include <normal_fragment_maps>\n${FRAGMENT_NORMAL}`
+          )
+          .replace(
             "#include <emissivemap_fragment>",
             `#include <emissivemap_fragment>\n${FRAGMENT_EMISSIVE}`
           );
     };
-    result.customProgramCacheKey = () => `arena-${kind}`;
+    result.customProgramCacheKey = () => `arena-${kind}-${this.isIndoors}`;
     return result;
   }
 

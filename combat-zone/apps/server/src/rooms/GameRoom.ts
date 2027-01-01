@@ -1,16 +1,23 @@
 import { Room, matchMaker, type Client } from "colyseus";
 import {
+  ARENAS,
+  ARENA_IDS,
   ARENA_SPAWN_POINTS,
+  DEFAULT_ARENA_ID,
   COMBAT_CONFIG,
   GAME_CONFIG,
   WEAPONS,
   createShotRng,
+  type ArenaId,
   type ArenaSpawnConfig,
 } from "@combat-zone/game-config";
 import {
   CHARACTER_COUNT,
   GAME_MODE_MESSAGE,
   GameModeRequestSchema,
+  ARENA_MESSAGE,
+  ArenaIdSchema,
+  ArenaRequestSchema,
   GameModeSchema,
   MOVEMENT_INPUT_MESSAGE,
   OWNER_WEAPON_STATE_MESSAGE,
@@ -59,11 +66,18 @@ export const AUTHORITATIVE_REPLICATION_HZ = 25;
 export const AUTHORITATIVE_PATCH_INTERVAL_MS =
   1000 / AUTHORITATIVE_REPLICATION_HZ;
 
+/** After the last kill, once the results cover the screen. */
+const NEXT_ARENA_DELAY_SECONDS = 2;
+
 export class GameRoom extends Room {
   override maxClients = GAME_CONFIG.maxPlayersPerRoom;
   override patchRate = AUTHORITATIVE_PATCH_INTERVAL_MS;
   override state = new GameRoomState();
   private lobbyReturnRemaining = 0;
+  private nextArenaRemaining = Infinity;
+  private currentArena: ArenaId = DEFAULT_ARENA_ID;
+  /** The latest one asked for, which may still be loading. */
+  private wantedArena: ArenaId = DEFAULT_ARENA_ID;
   private physicsWorld: ServerPhysicsWorld | null = null;
   private playerPhysics: ServerPlayerPhysics | null = null;
   private movementController: ServerMovementController | null = null;
@@ -72,6 +86,7 @@ export class GameRoom extends Room {
   private readonly weaponStateManager = new ServerWeaponStateManager();
   private readonly damageManager = new ServerDamageManager();
   private readonly respawnManager = new ServerRespawnManager();
+  private spawns = ARENA_SPAWN_POINTS;
   private readonly lagCompensator = new ServerLagCompensator();
   private readonly vitals = new ServerVitals();
   private readonly scoreManager = new ServerScoreManager();
@@ -84,6 +99,7 @@ export class GameRoom extends Room {
   override async onCreate(options?: {
     isPrivate?: unknown;
     mode?: unknown;
+    arena?: unknown;
   }): Promise<void> {
     do {
       this.roomId = createRoomCode();
@@ -114,20 +130,16 @@ export class GameRoom extends Room {
     this.state.rematchRequiredVotes = 0;
     this.state.canRematch = false;
 
-    const physicsWorld = await ServerPhysicsWorld.createArena();
+    const arena = ArenaIdSchema.catch(DEFAULT_ARENA_ID).parse(options?.arena);
+    this.wantedArena = arena;
+    const physicsWorld = await ServerPhysicsWorld.createArena(arena);
 
     if (this.isDisposed) {
       physicsWorld.dispose();
       return;
     }
 
-    this.physicsWorld = physicsWorld;
-    this.playerPhysics = new ServerPlayerPhysics(physicsWorld);
-    this.hitDetection = new ServerHitDetection(physicsWorld, this.playerPhysics);
-    this.movementController = new ServerMovementController(
-      physicsWorld,
-      this.playerPhysics
-    );
+    this.enterArena(arena, physicsWorld);
 
     this.onMessage(MOVEMENT_INPUT_MESSAGE, (client, payload: unknown) => {
       if (!this.matchManager.isMatchInProgress()) {
@@ -169,6 +181,18 @@ export class GameRoom extends Room {
       // Gives the host a moment to look before everyone else's ready counts.
       host.isReady = false;
       this.updateLobbyEligibility();
+    });
+
+    this.onMessage(ARENA_MESSAGE, (client, payload: unknown) => {
+      const request = ArenaRequestSchema.safeParse(payload);
+      if (
+        request.success &&
+        this.state.isPrivate &&
+        client.sessionId === this.state.hostId &&
+        this.matchManager.getState() === "WAITING"
+      ) {
+        void this.changeArena(request.data.arena);
+      }
     });
 
     this.onMessage(TEAM_MESSAGE, (client, payload: unknown) => {
@@ -401,6 +425,12 @@ export class GameRoom extends Room {
         this.syncMatchSchema();
       }
       if (this.matchManager.getState() === "FINISHED") {
+        this.nextArenaRemaining -= deltaSeconds;
+        if (this.nextArenaRemaining <= 0) {
+          this.nextArenaRemaining = Infinity;
+          const next = ARENA_IDS.indexOf(this.wantedArena) + 1;
+          void this.changeArena(ARENA_IDS[next % ARENA_IDS.length]);
+        }
         this.lobbyReturnRemaining -= deltaSeconds;
         if (this.lobbyReturnRemaining <= 0) {
           this.resetMatchToLobby();
@@ -447,6 +477,73 @@ export class GameRoom extends Room {
     console.log(
       `[GameRoom] Created room ${this.roomId} (maxPlayers=${this.maxClients}, simHz=60, patchHz=${AUTHORITATIVE_REPLICATION_HZ})`
     );
+  }
+
+  /** Moves everyone to another arena, between matches only. */
+  private async changeArena(arena: ArenaId): Promise<void> {
+    if (arena === this.wantedArena) {
+      return;
+    }
+    this.wantedArena = arena;
+    let physicsWorld: ServerPhysicsWorld;
+    try {
+      physicsWorld = await ServerPhysicsWorld.createArena(arena);
+    } catch (error) {
+      console.error(`[GameRoom] ${arena} did not load (room=${this.roomId})`, error);
+      if (this.wantedArena === arena) {
+        this.wantedArena = this.currentArena;
+      }
+      return;
+    }
+    const matchState = this.matchManager.getState();
+    const isBetweenMatches = matchState === "WAITING" || matchState === "FINISHED";
+    // Meanwhile the host may have picked again, or a match may have begun.
+    if (
+      this.isDisposed ||
+      this.wantedArena !== arena ||
+      this.currentArena === arena ||
+      !isBetweenMatches
+    ) {
+      physicsWorld.dispose();
+      if (!isBetweenMatches) {
+        this.wantedArena = this.currentArena;
+      }
+      return;
+    }
+    this.enterArena(arena, physicsWorld);
+    // Nobody is ready for an arena that their device has yet to load.
+    this.matchManager.resetAllReadiness(this.state.players);
+    this.updateLobbyEligibility();
+    console.log(`[GameRoom] Arena is now ${arena} (room=${this.roomId})`);
+  }
+
+  private enterArena(arena: ArenaId, physicsWorld: ServerPhysicsWorld): void {
+    this.hitDetection?.clear();
+    this.movementController?.clear();
+    this.playerPhysics?.dispose();
+    this.physicsWorld?.dispose();
+    this.inputBuffer.clear();
+    this.lagCompensator.clear();
+
+    this.currentArena = arena;
+    this.state.arena = arena;
+    this.spawns = ARENAS[arena].spawns;
+    this.respawnManager.setSpawns(this.spawns);
+    this.physicsWorld = physicsWorld;
+    this.playerPhysics = new ServerPlayerPhysics(physicsWorld);
+    this.hitDetection = new ServerHitDetection(physicsWorld, this.playerPhysics);
+    this.movementController = new ServerMovementController(
+      physicsWorld,
+      this.playerPhysics
+    );
+
+    let spawnIndex = 0;
+    for (const [sessionId, player] of this.state.players.entries()) {
+      const spawn = this.spawns[spawnIndex++ % this.spawns.length];
+      const body = this.playerPhysics.createPlayer(sessionId, spawn);
+      this.hitDetection.registerPlayer(sessionId, body.collider.handle);
+      this.moveToSpawn(sessionId, player, spawn);
+    }
   }
 
   override onJoin(
@@ -718,12 +815,13 @@ export class GameRoom extends Room {
       this.lagCompensator.clear();
       this.vitals.clear(this.state.players);
       this.lobbyReturnRemaining = 0;
+      this.nextArenaRemaining = Infinity;
       this.state.lobbyReturnAtMs = 0;
       let spawnIndex = 0;
 
       for (const [sessionId, player] of this.state.players.entries()) {
         const spawn =
-          ARENA_SPAWN_POINTS[spawnIndex % ARENA_SPAWN_POINTS.length];
+          this.spawns[spawnIndex % this.spawns.length];
         spawnIndex++;
 
         this.moveToSpawn(sessionId, player, spawn);
@@ -806,12 +904,12 @@ export class GameRoom extends Room {
   /** Teams start on their own side of the arena, one corner for each player. */
   private placeTeams(): void {
     for (const team of TEAMS) {
-      const corners = ARENA_SPAWN_POINTS.filter(
+      const corners = this.spawns.filter(
         (spawn) => spawn.z < 0 === (team === 1)
       );
       for (const [sessionId, player] of this.state.players.entries()) {
         if (player.team === team) {
-          this.moveToSpawn(sessionId, player, corners.shift() ?? ARENA_SPAWN_POINTS[0]);
+          this.moveToSpawn(sessionId, player, corners.shift() ?? this.spawns[0]);
         }
       }
     }
@@ -841,7 +939,7 @@ export class GameRoom extends Room {
       }
       return true;
     };
-    return ARENA_SPAWN_POINTS.find(isFree) ?? ARENA_SPAWN_POINTS[0];
+    return this.spawns.find(isFree) ?? this.spawns[0];
   }
 
   private pickPlayerName(requested: unknown): string {
@@ -884,6 +982,10 @@ export class GameRoom extends Room {
     this.inputBuffer.clear();
     this.vitals.clear(this.state.players);
     this.setLobbyReturn(COMBAT_CONFIG.lobbyReturnSeconds);
+    if (!this.state.isPrivate) {
+      // Strangers cannot agree on an arena, so they take turns.
+      this.nextArenaRemaining = NEXT_ARENA_DELAY_SECONDS;
+    }
     this.shortenLobbyReturnWhenAlone();
     this.syncMatchSchema();
   }

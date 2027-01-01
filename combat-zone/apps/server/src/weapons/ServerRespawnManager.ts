@@ -12,6 +12,14 @@ const OCCUPIED_DISTANCE = 3;
 export class ServerRespawnManager {
   private readonly pendingRespawns = new Map<string, number>();
 
+  constructor(
+    private spawns: readonly ArenaSpawnConfig[] = ARENA_SPAWN_POINTS
+  ) {}
+
+  setSpawns(spawns: readonly ArenaSpawnConfig[]): void {
+    this.spawns = spawns;
+  }
+
   scheduleRespawn(
     sessionId: string,
     delaySeconds: number = GAME_CONFIG.respawnDelaySeconds
@@ -65,10 +73,10 @@ export class ServerRespawnManager {
         )
       );
 
-    const free = ARENA_SPAWN_POINTS.filter(
+    const free = this.spawns.filter(
       (spawn) => nearest(spawn, living) > OCCUPIED_DISTANCE
     );
-    const [first, ...rest] = free.length > 0 ? free : ARENA_SPAWN_POINTS;
+    const [first, ...rest] = free.length > 0 ? free : this.spawns;
     return rest.reduce(
       (best, spawn) =>
         nearest(spawn, enemies) > nearest(best, enemies) ? spawn : best,

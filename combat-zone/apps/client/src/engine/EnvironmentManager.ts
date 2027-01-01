@@ -1,9 +1,19 @@
+import { ARENAS, DEFAULT_ARENA_ID, type ArenaId } from "@combat-zone/game-config";
 import * as THREE from "three";
 import { ArenaSurfaceStyler, markWideNeon } from "./ArenaSurfaceStyler";
+import type { ArenaTheme } from "./arenaThemes";
 import { AssetLoader } from "./AssetLoader";
 import { disposeObject3D } from "./disposal";
 
-export const DEFAULT_ARENA_MODEL_URL = "/models/neon_outpost.glb";
+export function arenaModelUrl(arena: ArenaId): string {
+  return `/models/${ARENAS[arena].modelFile}`;
+}
+
+export const DEFAULT_ARENA_MODEL_URL = arenaModelUrl(DEFAULT_ARENA_ID);
+/** A roof would keep out the light that comes in through its skylights. */
+const SHADOWLESS = /^(Roof|Marks|Lamps)_/;
+/** Tells a loaded model from the placeholder. */
+const MODEL_NAME = "ArenaGLB";
 
 export type EnvironmentSource = "loading" | "glb" | "placeholder";
 
@@ -13,22 +23,21 @@ export interface EnvironmentStatus {
   message: string;
 }
 
-export interface SpawnPoint {
-  name: string;
-  position: THREE.Vector3;
-  quaternion: THREE.Quaternion;
-}
-
 export class EnvironmentManager {
   private readonly scene: THREE.Scene;
   private readonly assetLoader: AssetLoader;
-  private readonly styler = new ArenaSurfaceStyler();
+  private readonly styler: ArenaSurfaceStyler;
   private activeEnvironment: THREE.Object3D | null = null;
   private abortController: AbortController | null = null;
   private isDisposed = false;
 
-  constructor(scene: THREE.Scene, assetLoader: AssetLoader = new AssetLoader()) {
+  constructor(
+    scene: THREE.Scene,
+    theme: ArenaTheme,
+    assetLoader: AssetLoader = new AssetLoader()
+  ) {
     this.scene = scene;
+    this.styler = new ArenaSurfaceStyler(theme);
     this.assetLoader = assetLoader;
   }
 
@@ -53,7 +62,7 @@ export class EnvironmentManager {
         };
       }
 
-      gltf.scene.name = "NeonOutpostGLB";
+      gltf.scene.name = MODEL_NAME;
       const box = new THREE.Box3();
       const size = new THREE.Vector3();
       gltf.scene.traverse((child) => {
@@ -72,7 +81,8 @@ export class EnvironmentManager {
           box.getSize(size);
           const isLargeFlatFloor =
             size.y < 0.35 && (size.x > 10 || size.z > 10);
-          child.castShadow = !isLargeFlatFloor;
+          child.castShadow =
+            !isLargeFlatFloor && !SHADOWLESS.test(child.name);
 
           const isRamp = child.name.startsWith("Structure_Ramps");
           if (isRamp) {
@@ -164,7 +174,7 @@ export class EnvironmentManager {
     this.activeEnvironment.updateMatrixWorld(true);
 
     const colliders: THREE.Mesh[] = [];
-    const isGLB = this.activeEnvironment.name === "NeonOutpostGLB";
+    const isGLB = this.activeEnvironment.name === MODEL_NAME;
 
     this.activeEnvironment.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) {
@@ -180,51 +190,6 @@ export class EnvironmentManager {
     });
 
     return colliders;
-  }
-
-  getSpawnPoints(): SpawnPoint[] {
-    if (!this.activeEnvironment) {
-      return [];
-    }
-    this.activeEnvironment.updateMatrixWorld(true);
-
-    const spawns: SpawnPoint[] = [];
-    this.activeEnvironment.traverse((child) => {
-      if (!child.name.startsWith("SPAWN_")) {
-        return;
-      }
-      const position = new THREE.Vector3();
-      child.getWorldPosition(position);
-      // The markers in the model face the walls; look at the arena centre.
-      const quaternion = new THREE.Quaternion().setFromAxisAngle(
-        new THREE.Vector3(0, 1, 0),
-        Math.atan2(position.x, position.z)
-      );
-      spawns.push({ name: child.name, position, quaternion });
-    });
-
-    if (spawns.length > 0) {
-      return spawns;
-    }
-
-    return [
-      {
-        name: "SPAWN_DEFAULT_1",
-        position: new THREE.Vector3(14, 0.2, -11),
-        quaternion: new THREE.Quaternion().setFromAxisAngle(
-          new THREE.Vector3(0, 1, 0),
-          -Math.PI * 0.75
-        ),
-      },
-      {
-        name: "SPAWN_DEFAULT_2",
-        position: new THREE.Vector3(-14, 0.2, -11),
-        quaternion: new THREE.Quaternion().setFromAxisAngle(
-          new THREE.Vector3(0, 1, 0),
-          -Math.PI * 0.25
-        ),
-      },
-    ];
   }
 
   dispose(): void {

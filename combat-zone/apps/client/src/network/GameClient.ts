@@ -1,6 +1,12 @@
 import { Client, CloseCode, type Room } from "@colyseus/sdk";
-import { GAME_CONFIG } from "@combat-zone/game-config";
 import {
+  DEFAULT_ARENA_ID,
+  GAME_CONFIG,
+  type ArenaId,
+} from "@combat-zone/game-config";
+import {
+  ARENA_MESSAGE,
+  ArenaIdSchema,
   GAME_MODE_MESSAGE,
   GAME_ROOM_NAME,
   GameModeSchema,
@@ -96,6 +102,7 @@ interface SyncedRoomState {
   rematchRequiredVotes: number;
   canRematch: boolean;
   mode: string;
+  arena: string;
   isPrivate: boolean;
   hostId: string;
   teamOneScore: number;
@@ -248,21 +255,31 @@ export class GameClient {
     return this.snapshot;
   }
 
+  /** The arena only counts if no room is open yet. */
   async joinOrCreate(
     player: PlayerProfile,
-    mode: GameMode = "ffa"
+    mode: GameMode = "ffa",
+    arena: ArenaId = DEFAULT_ARENA_ID
   ): Promise<void> {
     await this.connectWith(() =>
-      this.client.joinOrCreate<SyncedRoomState>(GAME_ROOM_NAME, { ...player, mode })
+      this.client.joinOrCreate<SyncedRoomState>(GAME_ROOM_NAME, {
+        ...player,
+        mode,
+        arena,
+      })
     );
   }
 
   /** A room for friends: quick play never puts strangers in it. */
-  async createPrivateRoom(player: PlayerProfile): Promise<void> {
+  async createPrivateRoom(
+    player: PlayerProfile,
+    arena: ArenaId = DEFAULT_ARENA_ID
+  ): Promise<void> {
     await this.connectWith(() =>
       this.client.create<SyncedRoomState>(GAME_ROOM_NAME, {
         ...player,
         isPrivate: true,
+        arena,
       })
     );
   }
@@ -397,6 +414,13 @@ export class GameClient {
   sendGameMode(mode: GameMode): void {
     if (this.snapshot.room?.matchState === "WAITING") {
       this.room?.send(GAME_MODE_MESSAGE, { mode });
+    }
+  }
+
+  /** Only the host of a friends' room is listened to. */
+  sendArena(arena: ArenaId): void {
+    if (this.snapshot.room?.matchState === "WAITING") {
+      this.room?.send(ARENA_MESSAGE, { arena });
     }
   }
 
@@ -700,6 +724,7 @@ export class GameClient {
           rematchRequiredVotes: state.rematchRequiredVotes ?? players.length,
           canRematch: Boolean(state.canRematch),
           mode: GameModeSchema.catch("ffa").parse(state.mode),
+          arena: ArenaIdSchema.catch(DEFAULT_ARENA_ID).parse(state.arena),
           isPrivate: Boolean(state.isPrivate),
           hostId: state.hostId ?? "",
           teamScores: [state.teamOneScore ?? 0, state.teamTwoScore ?? 0],
@@ -733,6 +758,7 @@ export class GameClient {
         rematchRequiredVotes: 0,
         canRematch: false,
         mode: "ffa",
+        arena: null,
         isPrivate: false,
         hostId: "",
         teamScores: [0, 0],

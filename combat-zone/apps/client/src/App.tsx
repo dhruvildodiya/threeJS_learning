@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArenaViewport, type EngineApi } from "./components/ArenaViewport";
-import {
-  readInvite,
-  showRoomInAddress,
-} from "./components/menus/inviteLink";
+import { readInvite, showRoomInAddress } from "./components/menus/inviteLink";
 import type { SubscribePing } from "./components/hud/PingHud";
 import { Lobby, describeWait } from "./components/menus/Lobby";
 import { PauseMenu } from "./components/menus/PauseMenu";
@@ -20,6 +17,7 @@ import {
   type GameClientSnapshot,
   type PlayerProfile,
 } from "./network/GameClient";
+import { ARENA_IDS, type ArenaId } from "@combat-zone/game-config";
 import type { MatchResult, RoomSummary } from "@combat-zone/shared";
 import { loadSettings, saveSettings, type GameSettings } from "./settings";
 import { fillPhoneScreen, useIsTouch } from "./touch";
@@ -92,7 +90,7 @@ export function App() {
   useGyro(isTouch && settings.gyro.mode !== "off");
   const [isPracticing, setIsPracticing] = useState(false);
   const [isPointerLocked, setIsPointerLocked] = useState(false);
-  const [isArenaReady, setIsArenaReady] = useState(false);
+  const [readyArena, setReadyArena] = useState<ArenaId | null>(null);
   const [invitedTo, setInvitedTo] = useState<string | null>(readInvite);
   /** Whether the player has taken control since this match began. */
   const [hasEnteredMatch, setHasEnteredMatch] = useState(false);
@@ -125,6 +123,8 @@ export function App() {
   useEscapeInFullscreen();
 
   const { room } = snapshot;
+  const arena = room?.arena ?? settings.practice.arena;
+  const isArenaReady = readyArena === arena;
   const isConnected = snapshot.status === "connected" && room !== null;
   const matchState = room?.matchState ?? "WAITING";
   const isInLobby = isConnected && matchState === "WAITING";
@@ -257,7 +257,10 @@ export function App() {
 
   return (
     <div className={isTouch ? "app-shell touch" : "app-shell"}>
+      {/* Another arena needs a fresh engine. */}
       <ArenaViewport
+        key={arena}
+        arena={arena}
         engineApiRef={engineApiRef}
         settings={settings}
         isTouch={isTouch}
@@ -269,7 +272,7 @@ export function App() {
         stageView={stageView}
         isPracticeRange={isPracticing && !isConnected}
         botLevel={settings.practice.hasBots ? settings.practice.level : null}
-        onReady={() => setIsArenaReady(true)}
+        onReady={() => setReadyArena(arena)}
         isReconnecting={snapshot.isReconnecting}
         players={room?.players ?? []}
         remotePlayers={room?.remotePlayers ?? []}
@@ -331,10 +334,11 @@ export function App() {
           invitedTo={invitedTo}
           onQuickPlay={(mode) => {
             fillScreen();
-            startOnline((player) => client.joinOrCreate(player, mode));
+            const arena = ARENA_IDS[Math.floor(Math.random() * ARENA_IDS.length)];
+            startOnline((player) => client.joinOrCreate(player, mode, arena));
           }}
           onCreateRoom={() =>
-            startOnline((player) => client.createPrivateRoom(player))
+            startOnline((player) => client.createPrivateRoom(player, arena))
           }
           onJoinRoom={(code) => {
             fillScreen();
@@ -355,6 +359,7 @@ export function App() {
             client.sendReadyState(isReady);
           }}
           onModeChange={(mode) => client.sendGameMode(mode)}
+          onArenaChange={(next) => client.sendArena(next)}
           onTeamChange={(team) => client.sendTeam(team)}
           onWarmUp={enterGame}
           onLeave={leaveRoom}

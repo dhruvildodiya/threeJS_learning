@@ -376,7 +376,7 @@ export class ServerMovementController {
     motion.velocityX = Math.abs(vx) < 0.02 ? 0 : vx;
     motion.velocityY = Math.abs(vy) < 0.02 ? 0 : vy;
     motion.velocityZ = Math.abs(vz) < 0.02 ? 0 : vz;
-    motion.isGrounded = body.characterController.computedGrounded();
+    motion.isGrounded = this.playerPhysics.isOnGround(body);
     motion.yaw = input.yaw;
     motion.pitch = input.pitch;
     motion.isMoving = hasInput;

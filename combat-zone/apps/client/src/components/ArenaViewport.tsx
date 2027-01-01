@@ -1,4 +1,4 @@
-import { GAME_CONFIG, type WeaponId } from "@combat-zone/game-config";
+import { GAME_CONFIG, type ArenaId, type WeaponId } from "@combat-zone/game-config";
 import { areTeammates } from "@combat-zone/shared";
 import type {
   GameMode,
@@ -22,7 +22,7 @@ import {
   type RefObject,
 } from "react";
 import {
-  DEFAULT_ARENA_MODEL_URL,
+  arenaModelUrl,
   type EnvironmentStatus,
 } from "../engine/EnvironmentManager";
 import {
@@ -98,6 +98,8 @@ export interface ArenaViewportProps {
   isPracticeRange: boolean;
   /** Bots that shoot back instead of targets; null for the targets. */
   botLevel: BotLevel | null;
+  /** Changing it means mounting this again. */
+  arena: ArenaId;
   onReady: () => void;
   isReconnecting?: boolean;
   serverTick?: number | null;
@@ -146,6 +148,7 @@ export function ArenaViewport({
   stageView,
   isPracticeRange,
   botLevel,
+  arena,
   onReady,
   isReconnecting = false,
   serverTick = null,
@@ -253,8 +256,8 @@ export function ArenaViewport({
   const localTeam = localPlayer?.team ?? 0;
   const [envStatus, setEnvStatus] = useState<EnvironmentStatus>({
     source: "loading",
-    modelUrl: DEFAULT_ARENA_MODEL_URL,
-    message: `Loading ${DEFAULT_ARENA_MODEL_URL}...`,
+    modelUrl: arenaModelUrl(arena),
+    message: `Loading ${arenaModelUrl(arena)}...`,
   });
 
   const isTeammate = (sessionId: string) =>
@@ -386,6 +389,7 @@ export function ArenaViewport({
     }
 
     const engine = new GameEngine(canvas, {
+      arena,
       onEnvironmentStatus: setEnvStatus,
       onPointerLockChange: (locked) => {
         setIsPointerLocked(locked);

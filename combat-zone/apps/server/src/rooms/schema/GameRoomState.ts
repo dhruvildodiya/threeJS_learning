@@ -1,5 +1,5 @@
 import { MapSchema, Schema, type } from "@colyseus/schema";
-import { GAME_CONFIG } from "@combat-zone/game-config";
+import { DEFAULT_ARENA_ID, GAME_CONFIG } from "@combat-zone/game-config";
 import { SERVER_ID } from "../../serverId.js";
 
 export class PlayerState extends Schema {
@@ -56,6 +56,7 @@ export class GameRoomState extends Schema {
   @type("number") rematchRequiredVotes: number = 0;
   @type("boolean") canRematch: boolean = false;
   @type("string") mode: string = "ffa";
+  @type("string") arena: string = DEFAULT_ARENA_ID;
   @type("boolean") isPrivate: boolean = false;
   @type("string") hostId: string = "";
   @type("number") teamOneScore: number = 0;

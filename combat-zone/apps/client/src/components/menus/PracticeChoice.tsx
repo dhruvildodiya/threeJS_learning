@@ -1,4 +1,5 @@
 import { BOT_LEVELS, type BotLevel } from "../../practice/botSkill";
+import { ArenaChoice } from "./ArenaChoice";
 import { Choice } from "./Choice";
 import type { SettingsProps } from "./SettingsPanel";
 
@@ -8,13 +9,17 @@ const LEVEL_NAMES: Readonly<Record<BotLevel, string>> = {
   hard: "Hard",
 };
 
-/** What to shoot at on the practice range. */
+/** Where to practise and what to shoot at. */
 export function PracticeChoice({ settings, onChange }: SettingsProps) {
   const { practice } = settings;
   const change = (next: Partial<typeof practice>) =>
     onChange({ ...settings, practice: { ...practice, ...next } });
   return (
     <div className="settings practice-choice">
+      <ArenaChoice
+        arena={practice.arena}
+        onChange={(arena) => change({ arena })}
+      />
       <Choice label="Shoot at">
         {[false, true].map((hasBots) => (
           <button

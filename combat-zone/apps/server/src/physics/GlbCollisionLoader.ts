@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { ARENAS, DEFAULT_ARENA_ID } from "@combat-zone/game-config";
 
 interface GltfAccessor {
   bufferView?: number;
@@ -56,7 +57,9 @@ const GLB_MAGIC = 0x46546c67;
 const GLB_CHUNK_JSON = 0x4e4f534a;
 const GLB_CHUNK_BIN = 0x004e4942;
 
-export function resolveDefaultArenaGlbPath(): string {
+export function resolveArenaGlbPath(
+  modelFile: string = ARENAS[DEFAULT_ARENA_ID].modelFile
+): string {
   if (process.env.ARENA_GLB_PATH) {
     return path.resolve(process.env.ARENA_GLB_PATH);
   }
@@ -64,14 +67,16 @@ export function resolveDefaultArenaGlbPath(): string {
   const candidates = [
     path.resolve(
       import.meta.dirname,
-      "../../../client/public/models/neon_outpost.glb"
+      "../../../client/public/models",
+      modelFile
     ),
     path.resolve(
       import.meta.dirname,
-      "../../../../apps/client/public/models/neon_outpost.glb"
+      "../../../../apps/client/public/models",
+      modelFile
     ),
-    path.resolve(process.cwd(), "apps/client/public/models/neon_outpost.glb"),
-    path.resolve(process.cwd(), "../client/public/models/neon_outpost.glb"),
+    path.resolve(process.cwd(), "apps/client/public/models", modelFile),
+    path.resolve(process.cwd(), "../client/public/models", modelFile),
   ];
 
   for (const candidate of candidates) {
@@ -159,7 +164,7 @@ function getLocalMatrix(node: GltfNode): Float64Array {
 }
 
 export async function loadCollisionGeometryFromGlb(
-  glbPath: string = resolveDefaultArenaGlbPath()
+  glbPath: string = resolveArenaGlbPath()
 ): Promise<ArenaCollisionData> {
   const fileBuf = await readFile(glbPath);
   if (fileBuf.byteLength < 20 || fileBuf.readUInt32LE(0) !== GLB_MAGIC) {

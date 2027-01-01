@@ -2,6 +2,7 @@ import type RAPIER from "@dimforge/rapier3d-compat";
 import {
   CROUCH_EYE_HEIGHT,
   getPeekAxis,
+  GROUND_PROBE,
   limitPeek,
   MOVEMENT_CONFIG,
   PEEK_CLEARANCE,
@@ -108,6 +109,26 @@ export class ServerPlayerPhysics {
       body.isCrouching = false;
       this.setCapsuleHalfHeight(body, SERVER_PLAYER_STAND_HALF_HEIGHT);
     }
+  }
+
+  /** After a move: on real ground, not just against a wall. */
+  isOnGround(body: ServerPlayerBody): boolean {
+    if (!body.characterController.computedGrounded()) {
+      return false;
+    }
+    const { rapier, world } = this.physicsWorld;
+    const { x, y, z } = body.rigidBody.translation();
+    const hit = world.castShape(
+      { x, y: y - body.halfHeight, z },
+      { x: 0, y: 0, z: 0, w: 1 },
+      { x: 0, y: -1, z: 0 },
+      new rapier.Ball(GROUND_PROBE.radius),
+      0,
+      GROUND_PROBE.reach,
+      true,
+      rapier.QueryFilterFlags.EXCLUDE_KINEMATIC
+    );
+    return hit !== null;
   }
 
   /** Leans a body as far as the walls allow, and returns how far that is. */

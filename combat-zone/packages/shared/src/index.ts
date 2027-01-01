@@ -1,3 +1,4 @@
+import type { ArenaIdContract } from "./arena.js";
 import type { GameMode } from "./gameMode.js";
 import type { MatchResult, MatchState } from "./matchState.js";
 
@@ -67,6 +68,8 @@ export interface RoomSummary {
   readonly rematchRequiredVotes: number;
   readonly canRematch: boolean;
   readonly mode: GameMode;
+  /** Null for the moment between joining and the first update. */
+  readonly arena: ArenaIdContract | null;
   /** Only friends' rooms can change the mode, and only their host. */
   readonly isPrivate: boolean;
   readonly hostId: string;
@@ -162,3 +165,5 @@ export {
   type WeaponShotEvent,
   type WeaponSwitchRequest,
 } from "./weaponState.js";
+
+export { ARENA_MESSAGE, ArenaIdSchema, ArenaRequestSchema, type ArenaIdContract } from "./arena.js";

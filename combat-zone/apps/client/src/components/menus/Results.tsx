@@ -1,3 +1,4 @@
+import { ARENAS } from "@combat-zone/game-config";
 import type { MatchResult, RoomSummary } from "@combat-zone/shared";
 import { useEffect, useMemo, useState, type RefObject } from "react";
 import {
@@ -102,6 +103,9 @@ export function Results({
         <p className="menu-hint">
           {room.canRematch
             ? `${room.rematchVoteCount} of ${room.rematchRequiredVotes} want a rematch. `
+            : ""}
+          {!room.isPrivate && room.arena
+            ? `Next map: ${ARENAS[room.arena].name}. `
             : ""}
           Back to the lobby in {secondsLeft}.
         </p>

@@ -1461,7 +1461,9 @@ input:focus-visible {
   align-items: center;
   max-width: 10rem;
   text-align: center;
-  text-shadow: 0 1px 6px rgba(4, 7, 15, 0.95);
+  /* Readable in front of a glowing sign, too. */
+  padding: 0.15rem 0.5rem;
+  background: rgba(4, 7, 15, 0.62);
 }
 
 .stage-plates em {
